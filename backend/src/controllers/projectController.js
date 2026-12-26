@@ -53,6 +53,7 @@ function generationProgressFromDiagnostic(event = {}) {
     "staged-generation": "Preparing the frontend and backend generation stages",
     "staged-manifest": "Planning project files and dependencies",
     "staged-assembly": "Combining generated frontend and backend files",
+    "staged-file-recovery": "Recovering with smaller file batches after a provider timeout",
     "candidate-validation": "Stage 4: Checking generated files and project requirements",
     "backend-integration-repair-validation": "Stage 4: Rechecking frontend/backend integration",
     "post-repair-validation": "Stage 4: Rechecking the project after a repair",

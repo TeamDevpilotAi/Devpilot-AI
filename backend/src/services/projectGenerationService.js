@@ -400,6 +400,7 @@ const PROVIDER_MAX_ATTEMPTS = 2;
 const QUALITY_REPAIR_RESPONSE_SCHEMA_NAME = "devpilot_quality_repair_patch";
 const MAX_BACKEND_SYNTAX_REPAIR_ROUNDS = 2;
 const MAX_INTEGRATION_REPAIR_ROUNDS = 4;
+const MAX_STAGED_TIMEOUT_SPLIT_DEPTH = 2;
 const DEFAULT_PROVIDER_TIMEOUT_MS = 240000;
 const MAX_PROVIDER_TIMEOUT_MS = 240000;
 const DEFAULT_GENERATION_BUDGET_MS = 270000;
@@ -6834,6 +6835,53 @@ async function generateProjectStaged({ context, providerPayload, fileProviderPay
         },
       });
     } catch (error) {
+      if (error?.code === "PROVIDER_TIMEOUT" && requestedFiles.length > 1 && recoveryDepth < MAX_STAGED_TIMEOUT_SPLIT_DEPTH) {
+        const middle = Math.ceil(requestedFiles.length / 2);
+        const recoveryGroups = [requestedFiles.slice(0, middle), requestedFiles.slice(middle)].filter((group) => group.length);
+        finishRequestDiagnostic("failure", error);
+        stagedRequestBudget.replaceWithChildren(activeReservationId, recoveryGroups.length, "staged-file-recovery", {
+          kind: "recovery",
+          reservationScope,
+          diagnosticContext: {
+            ...stageDiagnosticContext,
+            currentBatchIndex: Number.isInteger(batchIndex) ? batchIndex : null,
+            files: requestedFiles,
+            recoveryDepth: recoveryDepth + 1,
+            providerCallCount: Number.isInteger(callBudget?.calls) ? callBudget.calls : null,
+          },
+          profiles: recoveryGroups.map((group) => ({
+            kind: "recovery",
+            fileCount: group.length,
+            reservationScope,
+            workloadProfile: createStagedWorkloadProfile(group, {
+              outputTokenLimit: 20000,
+              stage: stageScope === "backend" ? "backend-stage" : "frontend-stage",
+            }),
+          })),
+        });
+        logGenerationDiagnostic({
+          runId: generationId || null,
+          generationId: generationId || null,
+          phase: "staged-file-recovery",
+          event: "timeout-batch-split",
+          scope: "staged-file-request",
+          outcome: "recovery-started",
+          decision: "split-batch",
+          reason: "provider-timeout-split-into-smaller-file-groups",
+          remainingBudgetMs: deadlineAt - Date.now(),
+          providerCallCount: Number.isInteger(callBudget?.calls) ? callBudget.calls : null,
+          acceptedManifestFileCount: manifestCheck.orderedFiles.length,
+          plannedBatchCount,
+          currentBatchIndex: Number.isInteger(batchIndex) ? batchIndex : null,
+          requestedFileCount: requestedFiles.length,
+          recoveryDepth: recoveryDepth + 1,
+          files: boundedDiagnosticFiles(requestedFiles),
+        }, callBudget?.diagnosticSink);
+        console.warn("Splitting timed-out staged file batch:", JSON.stringify({ generationId, phase, fileCount: requestedFiles.length, recoveryDepth: recoveryDepth + 1 }));
+        const recovered = [];
+        for (const group of recoveryGroups) recovered.push(...await generateBatch(group, true, false, batchIndex, recoveryDepth + 1));
+        return recovered;
+      }
       if (error?.code !== "INCOMPLETE_PROVIDER_RESPONSE" || error.providerErrorCategory !== "token_limit") {
         stagedRequestBudget.fail(activeReservationId);
         finishRequestDiagnostic(diagnosticOutcome(error), error);

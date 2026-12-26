@@ -56,6 +56,7 @@ function generationProgressFromDiagnostic(event = {}) {
     "staged-file-recovery": "Recovering with smaller file batches after a provider timeout",
     "candidate-validation": "Stage 4: Checking generated files and project requirements",
     "backend-integration-repair-validation": "Stage 4: Rechecking frontend/backend integration",
+    "staged-file-validation-repair": "Stage 5: Removing an unapproved npm script and rechecking the package",
     "post-repair-validation": "Stage 4: Rechecking the project after a repair",
     "quality-validation": "Stage 4: Checking frontend quality and project requirements",
     "quality-repair": "Stage 5: Repairing issues found during validation",

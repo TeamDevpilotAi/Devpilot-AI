@@ -5362,6 +5362,25 @@ function describeStagedFileResponse(response, requestedFiles) {
   };
 }
 
+function stripUnsafePackageScriptNames(file) {
+  if (!isPlainObject(file) || typeof file.path !== "string"
+    || !["frontend/package.json", "backend/package.json"].includes(file.path)
+    || typeof file.content !== "string") return { file, removedScriptNames: [] };
+  let parsed;
+  try { parsed = JSON.parse(file.content); } catch { return { file, removedScriptNames: [] }; }
+  if (!isPlainObject(parsed.scripts)) return { file, removedScriptNames: [] };
+  const scriptPrefix = `${file.path}.scripts.`;
+  const unsafeScriptNames = [...new Set(validatePackageJson(file.content, file.path)
+    .filter((issue) => issue.code === "UNSAFE_SCRIPT_NAME" && issue.path.startsWith(scriptPrefix))
+    .map((issue) => issue.path.slice(scriptPrefix.length)))];
+  if (!unsafeScriptNames.length) return { file, removedScriptNames: [] };
+  for (const scriptName of unsafeScriptNames) delete parsed.scripts[scriptName];
+  return {
+    file: { ...file, content: JSON.stringify(parsed, null, 2) },
+    removedScriptNames: unsafeScriptNames,
+  };
+}
+
 function validateStagedFileResponse(response, requestedFiles, limits, packageConfiguration, { allowMissingReadme = false, allowImplementationContract = false } = {}) {
   const issues = [];
   const expectedKeys = allowImplementationContract ? ["files", "implementationContract"] : ["files"];
@@ -6927,10 +6946,46 @@ async function generateProjectStaged({ context, providerPayload, fileProviderPay
         generationId, phase, providerErrorCategory: "token_limit",
       });
     }
-    const checked = validateStagedFileResponse(response, requestedFiles, limits, manifest.packageConfiguration, {
+    let checked = validateStagedFileResponse(response, requestedFiles, limits, manifest.packageConfiguration, {
       allowMissingReadme: true,
       allowImplementationContract: stageScope === "backend",
     });
+    if (!checked.valid && checked.issues.includes("PACKAGE_CONFIGURATION_MISMATCH")) {
+      const unsafePackagePaths = new Set((checked.packageDiagnostics || [])
+        .filter((diagnostic) => String(diagnostic.reason || "").split(", ").includes("UNSAFE_SCRIPT_NAME"))
+        .map((diagnostic) => diagnostic.path));
+      if (unsafePackagePaths.size) {
+        const removedScriptNames = [];
+        const repairedFiles = response.files.map((file) => {
+          if (!unsafePackagePaths.has(file?.path)) return file;
+          const repaired = stripUnsafePackageScriptNames(file);
+          removedScriptNames.push(...repaired.removedScriptNames.map((name) => `${file.path}.scripts.${name}`));
+          return repaired.file;
+        });
+        if (removedScriptNames.length) {
+          const repairedResponse = { ...response, files: repairedFiles };
+          const rechecked = validateStagedFileResponse(repairedResponse, requestedFiles, limits, manifest.packageConfiguration, {
+            allowMissingReadme: true,
+            allowImplementationContract: stageScope === "backend",
+          });
+          logGenerationDiagnostic({
+            runId: generationId || null,
+            generationId: generationId || null,
+            phase: "staged-file-validation-repair",
+            event: "targeted-repair-check",
+            scope: "package-script-policy",
+            outcome: rechecked.valid ? "success" : "failure",
+            reason: "removed-unapproved-package-script-names-and-revalidated-package-contract",
+            requestedFileCount: requestedFiles.length,
+            currentBatchIndex: Number.isInteger(batchIndex) ? batchIndex : null,
+            files: boundedDiagnosticFiles([...unsafePackagePaths]),
+            issueCodes: rechecked.issues,
+          }, callBudget?.diagnosticSink);
+          response = repairedResponse;
+          checked = rechecked;
+        }
+      }
+    }
     if (!checked.valid) {
       const responseDiagnostics = describeStagedFileResponse(response, requestedFiles);
       const validationDiagnostics = [

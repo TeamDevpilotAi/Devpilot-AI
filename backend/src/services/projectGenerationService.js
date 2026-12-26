@@ -399,7 +399,9 @@ function providerErrorFields(body, status) {
 const PROVIDER_MAX_ATTEMPTS = 2;
 const QUALITY_REPAIR_RESPONSE_SCHEMA_NAME = "devpilot_quality_repair_patch";
 const MAX_BACKEND_SYNTAX_REPAIR_ROUNDS = 2;
-const MAX_INTEGRATION_REPAIR_ROUNDS = 4;
+const MAX_INTEGRATION_REPAIR_ROUNDS = 5;
+const MAX_STAGE_REPAIR_ROUNDS = 5;
+const MAX_QUALITY_REPAIR_SUBDIVISION_DEPTH = 2;
 const MAX_STAGED_TIMEOUT_SPLIT_DEPTH = 2;
 const DEFAULT_PROVIDER_TIMEOUT_MS = 240000;
 const MAX_PROVIDER_TIMEOUT_MS = 240000;
@@ -2562,7 +2564,7 @@ function backendImplementationGuidance(context) {
     + " Use a single top-level const app = express() in the backend entry file with explicit app.get/post calls and app.listen. Use express.json() and express.static() as needed. Put validation and error handling in route handlers with a shared error helper. Only read the database setting in server.js using const uri = process.env.MONGODB_URI; guard uri before mongoose.connect(uri). In app.js use the existing Mongoose connection and never declare database configuration, example credentials or environment metadata. For .env.example use only MONGODB_URI=your_mongodb_connection_string_here and PORT=5000 and declare models using const schema = new mongoose.Schema({...}) and mongoose.model with a literal model name. Use flat React Router routes with static page paths. Keep Routes directly inside BrowserRouter or a context provider. Each named page must be a distinct direct import rendered as an element on its own literal path. Use a single unconditional JSX return per page with visible native HTML content. Put alternate views inside the page, not around the routes. For the backend use explicit top-level app.get or app.post route registrations and literal paths. Only use express.json() and express.static() as middleware plus a final named error handler. Prefer a Vite proxy for development over conditional SPA catchalls. For catalogs, keep product IDs, categories, currency units, prices and fields identical between preview data and server seeds. Derive category options from loaded products. Treat product IDs as opaque bounded strings when restoring carts and wishlists. Keep service calls in a shared .js module with direct fetch using literal same-origin paths, explicit HTTP methods and query parameters after ?. Use literal options without spreads, e.g. fetch('/api/items', {method:'GET', signal}). Do not generate runtime implementationContract objects, credential fields or configuration metadata in code. Never assign to MONGODB_URI or include a URI example in JS, even in comments. Use local data in the sandbox preview when no API is available. Never simulate successful database writes.";
 }
 
-const STAGE_A_FUNCTIONAL_PLAN_CONTRACT = `AUTHORITATIVE FUNCTIONAL BLUEPRINT: The supplied generationPlan version 2 is the authoritative semantic functional blueprint. Preserve its exact page and feature responsibilities while decomposing implementation files. Assign pageOwnership from the plan's semantic pages using exact page names; pageOwnership remains the sole physical file-to-page authority. Preserve each feature's implementation intent: client-side features must be implemented in their owning frontend pages without invented backend work, while backend-powered, persistent, or authenticated features require the corresponding backend capabilities and evidence. Keep visualSpecification as the sole visual authority, sharedContracts only for resolved implementation conventions, and file dependencies in the existing dependency structure. Preserve feature IDs in relevant implementation conventions where practical, but do not duplicate generationPlan into new manifest fields. Treat unresolved ownership, feature intent, and backend capabilities as unresolved: do not turn them into established facts or invent endpoints, models, persistence, authentication, or API contracts.`;
+const STAGE_A_FUNCTIONAL_PLAN_CONTRACT = `AUTHORITATIVE FUNCTIONAL BLUEPRINT: The supplied generationPlan version 2 is the authoritative semantic functional blueprint. Preserve its exact page and feature responsibilities while decomposing implementation files. Treat every pages[].route and navigation.items[].target as the exact public route contract; plan one distinct page renderer and one concrete route for each non-showcase page. Assign pageOwnership from the plan's semantic pages using exact page names; pageOwnership remains the sole physical file-to-page authority. Preserve each feature's implementation intent: client-side features must be implemented in their owning frontend pages without invented backend work, while backend-powered, persistent, or authenticated features require the corresponding backend capabilities and evidence. Keep visualSpecification as the sole visual authority, sharedContracts only for resolved implementation conventions, and file dependencies in the existing dependency structure. Preserve feature IDs in relevant implementation conventions where practical, but do not duplicate generationPlan into new manifest fields. Treat unresolved ownership, feature intent, and backend capabilities as unresolved: do not turn them into established facts or invent endpoints, models, persistence, authentication, or API contracts.`;
 const WHOLE_PROJECT_FUNCTIONAL_PLAN_CONTRACT = `AUTHORITATIVE WHOLE-PROJECT FUNCTIONAL BLUEPRINT: When generationPlan version 2 is supplied, treat it as the canonical semantic source of truth for the complete implementation. Preserve its purpose, audience, pages, responsibilities, navigation, features, feature implementation intent, backend requirements, unresolved decisions, acceptance criteria, and responsive targets. Treat legacy requirements and other context as supplementary compatible context, not competing requirements. Client-side feature intent must remain frontend-only; backend-powered, persistent, or authenticated intent requires matching implementation evidence. Keep unresolved decisions unresolved and do not invent endpoints, data models, persistence, authentication, or other backend capabilities. Continue following the user's original prompt and all existing output, dependency, security, and generation-quality instructions.`;
 const WHOLE_PROJECT_VISUAL_COMPOSITION_CONTRACT = `WHOLE-PROJECT VISUAL AND PAGE COMPOSITION: Before generating files, reason through each canonical Plan v2 page's purpose, responsibilities, section order, hierarchy, spacing, and content density so every page is a coherent composition rather than a repeated generic hero-and-card template. Establish one shared shell for navigation, header, footer, layout conventions, and design tokens while keeping page-specific content and interactions in the responsible page components; reuse components where they improve consistency without over-fragmenting the implementation. Own exactly one main landmark in the composed route tree: when the shell wraps routes in main, page renderers and reusable children must use nested section or div elements rather than main, and header/footer/card components must not introduce another main. Apply the supplied design direction, colors, typography, surfaces, borders, spacing, responsive targets, and visual references consistently while preserving meaningful page differentiation. Place only supplied trusted assets in contextually appropriate assigned sections, use real asset references without fabricated URLs or empty placeholders, and adapt hierarchy and usability across smaller screens without overflow. Ensure visual sections support the Plan v2 triggers, outcomes, and UI states; preserve unresolved decisions and do not invent APIs, models, authentication, persistence, or other backend capabilities. Use this guidance for internal planning only; do not emit a separate planning artifact.`;
 const STAGE_B_FUNCTIONAL_HANDOFF_CONTRACT = ` AUTHORITATIVE FUNCTIONAL HANDOFF: When functionalHandoff is present in the staged project context, implement only the included functional responsibilities for this batch. Respect canonical feature ownership, including the complete cross-page owner set and this batch's page intersection. Treat unresolved and unassigned items as awareness-only, never as permission to guess page ownership or backend behavior. The accepted Stage A manifest, pageOwnership, file dependencies, sharedContracts, package configuration, and designHandoff remain authoritative for their respective physical, dependency, implementation-convention, package, and visual concerns. Do not invent endpoints, models, persistence, authentication, API contracts, or other missing backend behavior.`;
@@ -5001,12 +5003,15 @@ function makeStagedManifestPayload(providerPayload, model, limits, context = {},
     .filter((page) => typeof page === "string" && page.trim())
     .map((page) => page.trim()))].slice(0, 12);
   const pageOwnershipPlanningContract = "PAGE OWNERSHIP CONTRACT: Return pageOwnership as the authoritative file-to-page mapping. Use role 'page' for each page-specific renderer and role 'shared' only for a deliberately reused frontend component. List exact declared file paths and exact requested page names. Every requested page must have at least one page-scoped renderer. Shared shell files such as App.jsx, navigation, and footer receive shared shell guidance; do not use filename or purpose substring guesses as ownership metadata.";
+  const plannedPagesByName = new Map((Array.isArray(context.generationPlan?.pages) ? context.generationPlan.pages : [])
+    .map((page) => [String(page?.name || "").trim().toLowerCase(), page]));
   const pageOwnershipCoverageChecklist = requestedPageNames.map((page) => ({
     page,
+    route: plannedPagesByName.get(page.toLowerCase())?.route || null,
     role: "page",
     path: "one exact declared frontend renderer path",
   }));
-  const pageOwnershipPreflight = `PAGE OWNERSHIP PREFLIGHT CHECKLIST: The exact requested pages are ${JSON.stringify(requestedPageNames)}. Before returning the manifest, satisfy this project-specific checklist with one separate pageOwnership entry for each item: ${JSON.stringify(pageOwnershipCoverageChecklist)}. Each entry must use role \"page\" and a path replaced with one exact declared frontend renderer path for that page. A role \"shared\" entry may cover multiple listed pages but never replaces any page-specific checklist item. Every ownership path must be a declared frontend renderer, component, shell, or stylesheet; never assign backend, configuration, or documentation files. Use one ownership entry per path and list all consuming pages in that entry. For every renderable asset assigned to a file, align that file's ownership with the exact visualSpecification.media page; use role \"shared\" for an intentional multi-page owner and role \"page\" only when the asset owner serves one page. Do not return until each checklist item is satisfied.${frontendOnlyScopeChecklist ? ` ${frontendOnlyScopeChecklist}` : ""}`;
+  const pageOwnershipPreflight = `PAGE OWNERSHIP AND ROUTE PREFLIGHT: The exact requested pages, their planned routes, and one renderer owner for each are ${JSON.stringify(pageOwnershipCoverageChecklist)}. Before returning the manifest, satisfy this checklist with one separate pageOwnership entry for each item. Each entry must use role \"page\" and an exact declared frontend renderer path. A role \"shared\" entry may cover multiple pages but never replaces any page-specific entry. Keep each exact route from the generation plan associated with its listed page renderer; do not guess alternate routes or treat a section heading as a routed page. Every ownership path must be a declared frontend renderer, component, shell, or stylesheet; never assign backend, configuration, or documentation files. Use one ownership entry per path and list all consuming pages in that entry. For every renderable asset assigned to a file, align that file's ownership with the exact visualSpecification.media page; use role \"shared\" for an intentional multi-page owner and role \"page\" only when the asset owner serves one page. Do not return until each checklist item is satisfied.${frontendOnlyScopeChecklist ? ` ${frontendOnlyScopeChecklist}` : ""}`;
   const dependencyPreflight = buildStagedDependencyPreflight(projectContract);
   const functionalPlanContract = initialFunctionalPlanIntegration && validateGenerationPlan(context.generationPlan).valid
     ? STAGE_A_FUNCTIONAL_PLAN_CONTRACT + backendImplementationGuidance(context)
@@ -5069,17 +5074,71 @@ function makeStagedManifestRepairPayload(providerPayload, manifest, issues, limi
   return repairedPayload;
 }
 
-function buildBackendStageMessages(providerMessages, generationContext) {
+function buildBackendStageMessages(providerMessages, generationContext, { manifest = null, completedFiles = [] } = {}) {
+  const plan = generationContext?.generationPlan;
+  const validPlan = validateGenerationPlan(plan).valid;
+  const backendPlan = validPlan ? {
+    capabilities: plan.backendCapabilities,
+    requirements: plan.backendRequirements,
+    features: plan.features
+      .filter((feature) => Array.isArray(feature.backendRequirementIds) && feature.backendRequirementIds.length)
+      .map((feature) => ({ id: feature.id, name: feature.name, ownerPageIds: feature.ownerPageIds, backendRequirementIds: feature.backendRequirementIds })),
+  } : null;
+  const frontendFiles = (Array.isArray(completedFiles) ? completedFiles : [])
+    .filter((file) => typeof file?.path === "string" && file.path.startsWith("frontend/") && typeof file.content === "string");
+  let frontendApiContract = { requests: [], ambiguities: [] };
+  const entrypoints = manifest?.project?.entrypoints;
+  if (frontendFiles.length && entrypoints?.frontend) {
+    try {
+      const evidence = collectFrontendBackendIntegrationEvidence({
+        files: frontendFiles,
+        frontendEntrypoint: entrypoints.frontend,
+        backendEntrypoint: entrypoints.backend,
+      });
+      frontendApiContract = {
+        requests: (evidence.frontend?.requests || []).map((request) => ({
+          method: request.method,
+          path: request.path,
+          file: request.filePath,
+        })).slice(0, 24),
+        ambiguities: (evidence.frontend?.ambiguities || []).map((item) => ({
+          code: item.code,
+          file: item.filePath,
+          reason: item.reason,
+        })).slice(0, 12),
+      };
+    } catch {
+      frontendApiContract = { requests: [], ambiguities: [{ code: "FRONTEND_REQUEST_ANALYSIS_INCONCLUSIVE" }] };
+    }
+  }
   const boundedContext = {
     prompt: typeof generationContext?.prompt === "string" ? generationContext.prompt.slice(0, 6000) : null,
     requirements: generationContext?.requirements || null,
     persona: generationContext?.persona || null,
+    backendPlan,
+    frontendApiContract,
   };
-  const backendText = `Implement only the backend responsibilities for this accepted project. Use the following bounded functional context; do not infer frontend design or asset behavior from omitted data.\n\nBackend functional context: ${JSON.stringify(boundedContext)}`;
+  const backendText = `Implement only the backend responsibilities for this accepted project. Treat backendPlan as authoritative for capabilities and requirements. Implement every listed frontendApiContract request with the exact same HTTP method and path, and ensure its route is registered in the app/router entrypoint. Do not invent unresolved capabilities, endpoints, models, persistence, or authentication. Use the following bounded functional context; do not infer frontend design or asset behavior from omitted data.\n\nBackend functional context: ${JSON.stringify(boundedContext)}`;
   return providerMessages.map((message) => {
     if (message.role !== "user") return { ...message };
     return { ...message, content: [{ type: "text", text: backendText }] };
   });
+}
+
+function plannedPageRouteEntries(generationPlan, pageOwnership = []) {
+  if (!validateGenerationPlan(generationPlan).valid) return [];
+  const normalize = (value) => String(value || "").trim().toLowerCase();
+  return generationPlan.pages.map((page) => ({
+    id: page.id,
+    name: page.name,
+    route: page.route,
+    ownerFiles: (Array.isArray(pageOwnership) ? pageOwnership : [])
+      .filter((entry) => entry?.role === "page"
+        && Array.isArray(entry.pages)
+        && entry.pages.some((reference) => [page.id, page.name].some((value) => normalize(reference) === normalize(value))))
+      .map((entry) => entry.path)
+      .filter((path) => typeof path === "string"),
+  }));
 }
 
 function buildInitialFunctionalStageBProviderPayload(providerPayload, generationContext) {
@@ -5150,9 +5209,14 @@ function makeStagedFilePayload(providerPayload, manifest, requestedFiles, comple
   const designImplementationContract = backendScope
     ? ""
     : " AUTHORITATIVE DESIGN HANDOFF: When designHandoff is present in the staged project context, it is the single source of truth for this batch's shared design system, shell ownership, page section order, hero composition, media roles, and responsive intent. Implement the relevant page and section slice in source. Keep shared header/navigation/footer ownership in the declared owner files; do not duplicate the shell in a page batch. Preserve meaningful section variety and the declared hierarchy; do not collapse every section into the same image/text or equal-card pattern. Apply responsive decisions to actual CSS/layout behavior, including mobile navigation, hero rearrangement, multi-column changes, and image cropping. The handoff must change the implementation, not merely appear in comments.";
+  const plannedRoutes = plannedPageRouteEntries(generationContext?.generationPlan, manifest.pageOwnership);
+  const pageRouteContract = !backendScope && plannedRoutes.length
+    && !generationContext?.showcaseMode && generationContext?.generationPlan?.scope?.showcaseMode !== true
+    ? ` PLANNED PAGE ROUTE CONTRACT: This exact page-to-route map is authoritative: ${JSON.stringify(plannedRoutes)}. Implement each planned route exactly once in the frontend route tree, directly importing the page renderer from its listed ownerFiles. Each route must render that page's real component; headings, links, or section labels alone do not prove page coverage. Keep navigation targets equal to the planned routes. When a file in this batch owns the route tree, wire every listed page; when it owns a page renderer, export that page from its listed path. Do not invent, rename, or duplicate routes.`
+    : "";
   const scopeContract = backendScope
     ? " BACKEND-ONLY STAGE CONTRACT: Generate only the requested backend files. Do not create frontend files, CSS, HTML, README, visual design artifacts, media references, or unrelated configuration. Implement only the backend responsibilities grounded in the manifest and the bounded frontend-expectations context."
-    : "";
+    : pageRouteContract;
   const frontendContextContract = backendScope ? "" : frontendDependencyContract;
   const showcaseSectionIds = generationContext.showcaseMode === true
     ? (Array.isArray(manifest.visualSpecification?.pages?.[0]?.sections)
@@ -5165,10 +5229,12 @@ function makeStagedFilePayload(providerPayload, manifest, requestedFiles, comple
   const showcaseContract = !backendScope && generationContext.showcaseMode
     ? ` ONE-PAGE SHOWCASE CONTRACT: Generate one public route/page only. Render the declared sections on that page with these exact stable IDs: ${JSON.stringify(showcaseSectionIds)}. Across the generated frontend source, provide a literal in-page navigation target href="#section-id" or to="#section-id" for every listed section ID; do not construct anchor targets dynamically or omit a target for a section. Do not create additional route paths, page-scoped renderers, or duplicated navigation/footer shells; supporting components, CSS, backend files, and assigned assets remain allowed when they serve this page.`
     : "";
-  const functionalImplementationContract = functionalHandoff ? STAGE_B_FUNCTIONAL_HANDOFF_CONTRACT + backendImplementationGuidance(generationContext) : "";
+  const functionalImplementationContract = [
+    functionalHandoff ? STAGE_B_FUNCTIONAL_HANDOFF_CONTRACT : "",
+  ].filter(Boolean).join(" ");
   const outputContract = `For this Stage B response only, return exactly one JSON object: {"files":[{"path":"exact/requested/path","language":"expected-language","content":"complete file source"}]}. Return exactly these requested paths, in this order: ${JSON.stringify(requestedFiles.map(({ path, language }) => ({ path, language })))}. Do not include other files, project metadata, markdown fences, patches, or explanations. Each file must be complete, non-empty, valid source and fit within ${limits.maxFileBytes} UTF-8 bytes. Preserve the project contract, requirements, package configuration, imports, routes, and asset rules from the shared manifest.${scopeContract}${designImplementationContract}${functionalImplementationContract}${frontendContextContract}${sourceSyntaxContract} ${backendScope ? "" : `${STAGE_B_ASSET_IMPLEMENTATION_CONTRACT} ${STAGE_B_COMPONENT_CSS_CONTRACT}`} For package.json files, the declared runtime dependencies must match the manifest exactly; safe devDependencies or peerDependencies needed by the project are allowed and remain subject to the canonical package safety validator.${declaredIdentityContract} ${backendScope ? "" : "For every requested asset listed in requestedAssets, render it using its exact trustedReference URL in the assigned file; reference IDs and image inputs alone do not render the asset."} ${showcaseContract} ${recovery ? "Targeted recovery: write only this one smaller, concise file, preserve its required behavior and exports, and stay comfortably below the output limit." : ""}`;
   const messages = stagedSystemMessage(
-    backendScope ? buildBackendStageMessages(stageBProviderPayload.messages, generationContext) : stageBProviderPayload.messages,
+    backendScope ? buildBackendStageMessages(stageBProviderPayload.messages, generationContext, { manifest, completedFiles }) : stageBProviderPayload.messages,
     outputContract + (backendScope || requestedFiles.every((file) => file.path.startsWith("backend/"))
       ? " Use top-level Express app and router declarations, literal route paths and explicit mongoose.Schema registrations for authorized endpoints and models."
       : " Use flat React Router routes with literal paths and directly imported page elements. Keep context providers outside Routes and forward children directly. For agreed APIs, use direct fetch calls in shared JS modules with literal paths and HTTP methods. Put dynamic search parameters after the query separator.")
@@ -7167,6 +7233,24 @@ function getRepairRelevantFiles(candidate, issues) {
     const normalizedPath = normalizeRepairPath(value, files);
     if (normalizedPath) inferredPaths.add(normalizedPath);
   };
+  // Repair diagnostics can come from any Stage 4 validator. Include their
+  // exact source/config targets across both app halves, while still requiring
+  // the path to exist in the validated candidate and pass path validation.
+  for (const issue of issues || []) {
+    for (const value of [issue?.file, issue?.filePath, issue?.path, issue?.componentPath,
+      issue?.stylesheetPath, ...(Array.isArray(issue?.affectedFiles) ? issue.affectedFiles : [])]) {
+      addIntegrationPath(value);
+    }
+  }
+  const issueHasSourceTarget = (issues || []).some((issue) => [issue?.file, issue?.filePath, issue?.path,
+    issue?.componentPath, issue?.stylesheetPath, ...(Array.isArray(issue?.affectedFiles) ? issue.affectedFiles : [])]
+    .some((value) => normalizeRepairPath(value, files)));
+  if (!issueHasSourceTarget && (issues || []).some((issue) => issue?.code !== "PROFILE_CONFIGURATION_MISMATCH")) {
+    for (const file of files) {
+      if (/^(?:frontend|backend)\//.test(file?.path || "")
+        && /\.(?:jsx?|tsx?|css|html|json)$/i.test(file.path)) addIntegrationPath(file.path);
+    }
+  }
   const responsiveIssues = (issues || []).filter((issue) => [
     "RESPONSIVE_IMAGE_OVERFLOW",
     "RESPONSIVE_IMAGE_DISTORTION",
@@ -7404,9 +7488,22 @@ function makeQualityRepairPayload(providerPayload, candidate, issues, context = 
   ].includes(issue?.code))
     ? "For frontend/backend integration findings, make the smallest source changes that make each requested frontend HTTP method and path statically explicit and compatible with a meaningful backend route, including clear router mounts and required capability evidence. If a finding includes routeEvidenceAmbiguities, repair the named backend registration or mount so it uses a top-level Express app/router call, a literal HTTP method and path, and a statically traceable router import. Preserve required backend capabilities, authentication, persistence and the intended frontend behavior. Do not remove requests or downgrade the project to frontend-only. Return every changed listed frontend/backend file needed to prove the integration; the full candidate will be checked again."
     : "";
-  const interactionRepairInstruction = requiredInteractionFilePaths.length
-    ? `For INTERACTION_FUNCTIONALITY_WARNING, every affected interaction file must be repaired in this response: ${JSON.stringify(requiredInteractionFilePaths)}. Include a changed complete replacement for each listed path; do not return a partial repair.`
+  const requestedPageFindings = (issues || []).filter((issue) => issue?.code === "REQUESTED_PAGE_EVIDENCE_INCONCLUSIVE");
+  const requestedPageNames = [...new Set(requestedPageFindings.flatMap((issue) => [
+    ...(Array.isArray(issue?.pages) ? issue.pages : []),
+    ...(Array.isArray(issue?.missingPages) ? issue.missingPages : []),
+  ]).filter((page) => typeof page === "string" && page.trim()))];
+  const plannedPageRoutes = plannedPageRouteEntries(context.generationPlan, candidate?.pageOwnership)
+    .filter((page) => !requestedPageNames.length || requestedPageNames.some((name) => name.toLowerCase() === page.name.toLowerCase()));
+  const requestedPageEvidenceRepairInstruction = requestedPageFindings.length
+    ? `For REQUESTED_PAGE_EVIDENCE_INCONCLUSIVE, use this exact planned page-to-route map: ${JSON.stringify(plannedPageRoutes)}. Resolve each reported page by wiring its listed renderer as a directly imported, rendered element on its exact planned literal route, exactly once, and keep navigation targets on those routes. If a route already exists, correct its import, render, or ownership evidence instead of adding a duplicate. Headings, comments, and hidden placeholders do not prove page coverage.`
     : "";
+  const interactionRepairInstruction = [
+    requiredInteractionFilePaths.length
+      ? `For INTERACTION_FUNCTIONALITY_WARNING, every affected interaction file must be repaired in this response: ${JSON.stringify(requiredInteractionFilePaths)}. Include a changed complete replacement for each listed path; do not return a partial repair.`
+      : "",
+    requestedPageEvidenceRepairInstruction,
+  ].filter(Boolean).join(" ");
   const flexOverflowRepairInstruction = (issues || []).some((issue) => issue?.code === "RESPONSIVE_FLEX_OVERFLOW")
     ? `For RESPONSIVE_FLEX_OVERFLOW, repair every reported flex row at the selected narrow viewport using the exact parent and child selectors from the findings: ${JSON.stringify((issues || []).filter((issue) => issue?.code === "RESPONSIVE_FLEX_OVERFLOW").map((issue) => ({ selector: issue.selector, childSelector: issue.childSelector, viewport: issue.viewport, itemMinimum: issue.itemMinimum, itemCount: issue.itemCount, requiredWidth: issue.requiredWidth })))}. Update only the approved files containing those selectors. Prefer a scoped mobile flex-wrap or flex-direction rule, or remove/reduce the fixed child minimum while preserving the desktop layout and the rendered menu state. Do not repair an unrelated file, hide the overflow with overflow:hidden, or leave the reported row non-wrapping at the selected viewport.`
     : "";
@@ -7528,10 +7625,11 @@ async function repairCandidateOnce(candidate, validationResult, context = {}, {
   deadlineAt,
   signal,
   callBudget,
+  timeoutMs,
 } = {}) {
-  const eligibleIssues = (validationResult?.blockingIssues || []).filter((issue) => ["quality", "inspiration", "outcome"].includes(issue?.category)
-    || issue?.code === "BACKEND_SOURCE_PARSE_FAILED"
-    || ["FRONTEND_BACKEND_INTEGRATION_INCONCLUSIVE", "FRONTEND_BACKEND_ROUTE_MISSING", "FRONTEND_BACKEND_METHOD_MISMATCH", "BACKEND_REQUIRED_CAPABILITY_INCONCLUSIVE", "BACKEND_REQUIRED_CAPABILITY_MISSING", "BACKEND_IMPLEMENTATION_CONTRACT_INVALID"].includes(issue?.code));
+  // Stage 5 gets the complete current blocking set. The patch schema and
+  // applyQualityRepairPatch still constrain every returned path/profile.
+  const eligibleIssues = (validationResult?.blockingIssues || []).filter((issue) => issue && issue.severity !== "advisory");
   if (!eligibleIssues.length) return candidate;
   if (!providerPayload || !Array.isArray(providerPayload.messages)) {
     throw new ProjectGenerationError("The targeted repair provider request could not be prepared.", "MALFORMED_PROVIDER_RESPONSE", { stage: "quality-repair" });
@@ -7550,11 +7648,245 @@ async function repairCandidateOnce(candidate, validationResult, context = {}, {
     phase: "quality-repair",
     deadlineAt,
     signal,
+    ...(Number.isFinite(timeoutMs) ? { timeoutMs } : {}),
     callBudget,
     minimumRemainingMs: STAGED_LOCAL_PHASE_RESERVE_MS,
     retryReserveMs: STAGED_PROVIDER_RESERVE_MS,
   }));
   return applyQualityRepairPatch(candidate, repairPatch, context, eligibleIssues);
+}
+
+function repairIssueTargetPaths(candidate, issue) {
+  const files = Array.isArray(candidate?.files) ? candidate.files : [];
+  return [...new Set([
+    issue?.file,
+    issue?.filePath,
+    issue?.path,
+    issue?.componentPath,
+    issue?.stylesheetPath,
+    ...(Array.isArray(issue?.affectedFiles) ? issue.affectedFiles : []),
+  ].map((value) => normalizeRepairPath(value, files)).filter(Boolean))];
+}
+
+function splitQualityRepairIssuesByFile(candidate, issues) {
+  const filesByPath = new Map();
+  const unscoped = [];
+  const profileCodes = new Set([
+    "PROFILE_CONFIGURATION_MISMATCH",
+    "MISSING_REFERENCE_PROFILE",
+    "INCOMPLETE_REFERENCE_PROFILE",
+  ]);
+  for (const issue of Array.isArray(issues) ? issues : []) {
+    let paths = repairIssueTargetPaths(candidate, issue);
+    if (!paths.length && !profileCodes.has(issue?.code)) {
+      paths = getRepairRelevantFiles(candidate, [issue]).map((file) => file.path);
+    }
+    if (!paths.length) {
+      unscoped.push(issue);
+      continue;
+    }
+    for (const filePath of paths) {
+      if (!filesByPath.has(filePath)) filesByPath.set(filePath, []);
+      filesByPath.get(filePath).push({
+        ...issue,
+        file: filePath,
+        filePath,
+        path: filePath,
+        affectedFiles: [filePath],
+      });
+    }
+  }
+  const groups = [...filesByPath.entries()].map(([filePath, fileIssues]) => ({
+    paths: [filePath],
+    issues: fileIssues,
+  }));
+  if (unscoped.length) groups.push({ paths: [], issues: unscoped });
+  return groups;
+}
+
+function currentIssuesForRepairGroup(candidate, validation, group) {
+  const expectedIssueKeys = new Set((group?.issues || [])
+    .filter((issue) => typeof issue?.code === "string")
+    .map((issue) => `${issue.code}\n${issue.message || ""}`));
+  const groupPaths = new Set(group?.paths || []);
+  return (validation?.blockingIssues || []).filter((issue) => {
+    if (!expectedIssueKeys.has(`${issue?.code || ""}\n${issue?.message || ""}`)) return false;
+    if (!groupPaths.size) return true;
+    const currentPaths = repairIssueTargetPaths(candidate, issue);
+    return !currentPaths.length || currentPaths.some((filePath) => groupPaths.has(filePath));
+  }).map((issue) => {
+    if (!groupPaths.size) return issue;
+    const currentPaths = repairIssueTargetPaths(candidate, issue);
+    const scopedPaths = currentPaths.length ? currentPaths.filter((filePath) => groupPaths.has(filePath)) : [...groupPaths];
+    return {
+      ...issue,
+      ...(scopedPaths[0] ? { file: scopedPaths[0], filePath: scopedPaths[0], path: scopedPaths[0] } : {}),
+      affectedFiles: scopedPaths,
+    };
+  });
+}
+
+async function repairCandidateWithTimeoutSubdivision(candidate, validationResult, context = {}, {
+  validate,
+  addStageFourEvidence,
+  beforeRepair,
+  generationId,
+  diagnosticSink,
+  ...repairOptions
+} = {}) {
+  let currentCandidate = candidate;
+  let currentValidation = validationResult;
+  const originalIssues = (currentValidation?.blockingIssues || []).filter((issue) => issue && issue.severity !== "advisory");
+  beforeRepair?.();
+  try {
+    currentCandidate = await repairCandidateOnce(currentCandidate, currentValidation, context, repairOptions);
+    currentValidation = validate(currentCandidate);
+    if (currentValidation?.value) {
+      currentCandidate = { ...currentCandidate, files: currentValidation.value.files };
+      addStageFourEvidence?.(currentValidation, currentCandidate);
+    }
+    return { candidate: currentCandidate, validation: currentValidation, subdivisions: 0 };
+  } catch (error) {
+    if (error?.code !== "PROVIDER_TIMEOUT") throw error;
+    let groups = splitQualityRepairIssuesByFile(candidate, originalIssues);
+    if (groups.length === 1 && groups[0].issues.length > 1) {
+      const [onlyGroup] = groups;
+      const midpoint = Math.ceil(onlyGroup.issues.length / 2);
+      groups = [onlyGroup.issues.slice(0, midpoint), onlyGroup.issues.slice(midpoint)]
+        .filter((items) => items.length)
+        .map((items) => ({ paths: onlyGroup.paths, issues: items }));
+    }
+    if (groups.length < 2) throw error;
+    console.warn("Quality repair timed out; retrying the blocker set in smaller file groups:", JSON.stringify({
+      generationId,
+      phase: "quality-repair-recovery",
+      issueCodes: safeIssueCodes(originalIssues),
+      groupCount: groups.length,
+      affectedFiles: groups.flatMap((group) => group.paths).slice(0, 12),
+    }));
+    logGenerationDiagnostic({
+      kind: "validation",
+      generationId,
+      phase: "quality-repair-recovery",
+      event: "repair-timeout-split",
+      scope: "stage-five-repair",
+      outcome: "recovery-started",
+      decision: "split-repair-by-file",
+      reason: "provider-timeout-on-complete-blocker-set",
+      recoveryDepth: 1,
+      issueCodes: safeIssueCodes(originalIssues),
+      requestedFileCount: groups.reduce((count, group) => count + group.paths.length, 0),
+      files: groups.flatMap((group) => group.paths).slice(0, 12),
+      remainingBudgetMs: Number.isFinite(repairOptions.deadlineAt) ? repairOptions.deadlineAt - Date.now() : null,
+    }, diagnosticSink || repairOptions.callBudget?.diagnosticSink);
+
+    const pendingGroups = groups.map((group) => ({ ...group, depth: 1 }));
+    while (pendingGroups.length) {
+      const group = pendingGroups.shift();
+      const scopedIssues = currentIssuesForRepairGroup(currentCandidate, currentValidation, group);
+      if (!scopedIssues.length || !currentValidation?.value) continue;
+      const remainingBudgetMs = Number.isFinite(repairOptions.deadlineAt)
+        ? repairOptions.deadlineAt - Date.now()
+        : Number.NaN;
+      const availableForProviderMs = Number.isFinite(remainingBudgetMs)
+        ? Math.max(1000, remainingBudgetMs - STAGED_LOCAL_PHASE_RESERVE_MS)
+        : getProviderTimeoutMs();
+      const timeoutMs = Math.min(getProviderTimeoutMs(), Math.max(1000, Math.floor(availableForProviderMs / Math.max(1, pendingGroups.length + 1))));
+      beforeRepair?.();
+      try {
+        const scopedValidation = { ...currentValidation, blockingIssues: scopedIssues };
+        const before = currentCandidate;
+        currentCandidate = await repairCandidateOnce(before, scopedValidation, context, { ...repairOptions, timeoutMs });
+        currentValidation = validate(currentCandidate);
+        if (currentValidation?.value) {
+          currentCandidate = { ...currentCandidate, files: currentValidation.value.files };
+          addStageFourEvidence?.(currentValidation, currentCandidate);
+        }
+      } catch (groupError) {
+        if (groupError?.code !== "PROVIDER_TIMEOUT" || group.depth >= MAX_QUALITY_REPAIR_SUBDIVISION_DEPTH || scopedIssues.length < 2) throw groupError;
+        const midpoint = Math.ceil(scopedIssues.length / 2);
+        const smallerGroups = [scopedIssues.slice(0, midpoint), scopedIssues.slice(midpoint)]
+          .filter((items) => items.length)
+          .map((items) => ({ paths: group.paths, issues: items, depth: group.depth + 1 }));
+        subdivisions += smallerGroups.length;
+        logGenerationDiagnostic({
+          kind: "validation",
+          generationId,
+          phase: "quality-repair-recovery",
+          event: "repair-timeout-split",
+          scope: "stage-five-repair",
+          outcome: "recovery-started",
+          decision: "split-repair-findings",
+          reason: "provider-timeout-on-file-group",
+          recoveryDepth: group.depth + 1,
+          issueCodes: safeIssueCodes(scopedIssues),
+          files: group.paths,
+          remainingBudgetMs: Number.isFinite(repairOptions.deadlineAt) ? repairOptions.deadlineAt - Date.now() : null,
+        }, diagnosticSink || repairOptions.callBudget?.diagnosticSink);
+        pendingGroups.unshift(...smallerGroups);
+      }
+    }
+    return { candidate: currentCandidate, validation: currentValidation, subdivisions };
+  }
+}
+
+async function repairCandidateThroughStageFive(candidate, validationResult, context = {}, {
+  validate,
+  addStageFourEvidence,
+  beforeRound,
+  ...repairOptions
+} = {}) {
+  let currentCandidate = candidate;
+  let currentValidation = validationResult;
+  const rounds = [];
+  const repeatedBlockerCounts = new Map();
+  for (let round = 1; round <= MAX_STAGE_REPAIR_ROUNDS; round += 1) {
+    const issues = (currentValidation?.blockingIssues || []).filter((issue) => issue && issue.severity !== "advisory");
+    if (!issues.length) break;
+    const beforeIssueKeys = new Set(issues.map(stageRepairIssueFingerprint));
+    const before = currentCandidate;
+    const repaired = await repairCandidateWithTimeoutSubdivision(before, currentValidation, context, {
+      ...repairOptions,
+      validate,
+      addStageFourEvidence,
+      beforeRepair: () => beforeRound?.(round),
+      generationId: repairOptions.generationId,
+      diagnosticSink: repairOptions.diagnosticSink,
+    });
+    currentCandidate = repaired.candidate;
+    currentValidation = repaired.validation;
+    if (!currentValidation?.value) break;
+    const changedFilePaths = changedGeneratedFilePaths(before.files, currentCandidate.files);
+    const remaining = (currentValidation?.blockingIssues || []).filter((issue) => issue && issue.severity !== "advisory");
+    for (const issue of remaining) {
+      const fingerprint = stageRepairIssueFingerprint(issue);
+      const repeatCount = beforeIssueKeys.has(fingerprint) ? (repeatedBlockerCounts.get(fingerprint) || 0) + 1 : 0;
+      repeatedBlockerCounts.set(fingerprint, repeatCount);
+    }
+    const repeatedBlockersAreStuck = remaining.length > 0
+      && remaining.every((issue) => (repeatedBlockerCounts.get(stageRepairIssueFingerprint(issue)) || 0) >= 2);
+    rounds.push({
+      round,
+      issueCodes: safeIssueCodes(issues),
+      remainingIssueCodes: safeIssueCodes(remaining),
+      stopReason: repeatedBlockersAreStuck ? "same-blockers-returned-unchanged-twice" : null,
+      changedFilePaths,
+    });
+    if (!remaining.length || changedFilePaths.length === 0 || repeatedBlockersAreStuck) break;
+  }
+  return { candidate: currentCandidate, validation: currentValidation, rounds };
+}
+
+function stageRepairIssueFingerprint(issue) {
+  return JSON.stringify({
+    code: issue?.code || null,
+    category: issue?.category || null,
+    message: issue?.message || null,
+    file: issue?.file || issue?.filePath || issue?.path || null,
+    affectedFiles: [...new Set(Array.isArray(issue?.affectedFiles) ? issue.affectedFiles : [])].sort(),
+    pages: [...new Set([...(Array.isArray(issue?.pages) ? issue.pages : []), ...(Array.isArray(issue?.missingPages) ? issue.missingPages : [])])].sort(),
+    expectedRoutes: [...new Set(Array.isArray(issue?.expectedRoutes) ? issue.expectedRoutes : [])].sort(),
+  });
 }
 
 function safeIssueCodes(issues) {
@@ -9427,7 +9759,7 @@ async function generateProject(context, { continuation = null, generationId = ra
       throw error;
     }
   }
-  throwCandidateValidationFailure(validation);
+  if (!validation?.value) throwCandidateValidationFailure(validation);
   let layoutCheck = validation.layoutCheck;
   payload = { ...payload, files: validation.value.files };
 
@@ -9439,7 +9771,7 @@ async function generateProject(context, { continuation = null, generationId = ra
   if (initialStylesheetRepair.added.length || initialFiles !== validation.value.files) {
     payload = { ...payload, files: initialStylesheetRepair.files };
     validation = runSynchronousGenerationPhase({ generationId, phase: "candidate-validation", deadlineAt: generationDeadline, callBudget, resultOutcome: candidateValidationOutcome }, () => validateCandidate(payload, context, validationOptions()));
-    throwCandidateValidationFailure(validation);
+    if (!validation?.value) throwCandidateValidationFailure(validation);
     layoutCheck = validation.layoutCheck;
     payload = { ...payload, files: validation.value.files };
     console.info("Repaired generated CSS references before quality review:", JSON.stringify({ generationId, phase: "initial-generation", addedFileCount: initialStylesheetRepair.added.length }));
@@ -9449,10 +9781,32 @@ async function generateProject(context, { continuation = null, generationId = ra
   if (usedStagedGeneration) assertDownstreamReserve(generationDeadline, "quality-validation", generationId, downstreamReserve, callBudget?.diagnosticSink);
   else assertGenerationBudget(generationDeadline, "quality-validation", generationId, LOCAL_PHASE_MINIMUM_BUDGET_MS, diagnosticSink);
   if (usedStagedGeneration) downstreamReserve.release("qualityValidation");
+  const enforceBackendIntegration = generationPlanRequiresBackend(context.generationPlan) === true
+    && (!isFollowUp || followUpAffectsBackendIntegration(context, payload, validation));
+  const backendIntegrationScopeUncertain = isFollowUp
+    && followUpBackendIntegrationScopeUncertain(context, payload, validation);
+  const appendStageFourEvidence = (result, candidate) => {
+    appendFrontendBackendIntegrationAdvisories(result, {
+      isFollowUp,
+      generationPlan: context.generationPlan,
+      enforceBlocking: enforceBackendIntegration,
+      scopeUncertain: backendIntegrationScopeUncertain,
+      enforceCapabilityEvidence: true,
+      candidate,
+    });
+    if (!isFollowUp) appendFeatureObligationEvidence(result, {
+      generationPlan: context.generationPlan,
+      generationId,
+      callBudget,
+      diagnosticSink,
+      isFollowUp,
+    });
+  };
+  appendStageFourEvidence(validation, payload);
   const qualityIssues = validation.blockingIssues.filter((issue) => issue.category === "quality" && issue.code !== "PROFILE_CONFIGURATION_MISMATCH");
   const initialProfileIssues = validation.blockingIssues.filter((issue) => issue.code === "PROFILE_CONFIGURATION_MISMATCH");
   const outcomeIssues = validation.blockingIssues.filter((issue) => issue.category === "outcome");
-  let improvementIssues = [...qualityIssues, ...initialProfileIssues, ...outcomeIssues];
+  let improvementIssues = [...validation.blockingIssues];
   let initialRequiredChecksPassed = improvementIssues.length === 0;
 
   if (getVisualInspirationReferences(context).length) {
@@ -9504,29 +9858,41 @@ async function generateProject(context, { continuation = null, generationId = ra
     let repairFailureDetails = null;
     try {
       if (usedStagedGeneration) downstreamReserve.activate?.("postRepairReview");
-      if (usedStagedGeneration) assertDownstreamReserve(generationDeadline, "quality-repair", generationId, downstreamReserve, callBudget?.diagnosticSink);
-      payload = await repairCandidateOnce(payload, validation, context, {
+      const repaired = await repairCandidateThroughStageFive(payload, validation, context, {
         providerPayload,
         apiKey,
         generationId,
         deadlineAt: generationDeadline,
         signal,
         callBudget,
+        beforeRound: () => {
+          if (usedStagedGeneration) assertDownstreamReserve(generationDeadline, "quality-repair", generationId, downstreamReserve, callBudget?.diagnosticSink);
+        },
+        validate: (candidate) => runSynchronousGenerationPhase({ generationId, phase: "stage-four-revalidation", deadlineAt: generationDeadline, callBudget }, () => validateCandidate(candidate, context, validationOptions())),
+        addStageFourEvidence: appendStageFourEvidence,
       });
-      validation = runSynchronousGenerationPhase({ generationId, phase: "post-repair-validation", deadlineAt: generationDeadline, callBudget }, () => validateCandidate(payload, context, validationOptions()));
-      const repairBlockingIssues = validation.blockingIssues.filter((issue) => [
-        "structural", "dependency", "layout", "asset", "preservation",
-      ].includes(issue.category));
-      if (repairBlockingIssues.length) {
-        repairFailureDetails = { validationIssues: validation.blockingIssues };
-        if (repairBlockingIssues.some((issue) => issue.category === "asset")) recordAssetUsageDiagnostic(validation, "failure");
-        throw new Error("Repair output validation failed.");
+      payload = repaired.candidate;
+      validation = repaired.validation;
+      if (!validation?.value) throwCandidateValidationFailure(validation);
+      const remainingAllIssues = [...validation.blockingIssues];
+      repairFailureDetails = remainingAllIssues.length ? { validationIssues: remainingAllIssues } : null;
+      for (const round of repaired.rounds) {
+        logGenerationDiagnostic({
+          kind: "validation",
+          generationId,
+          phase: "stage-four-revalidation",
+          event: "targeted-repair-check",
+          scope: "complete-blocker-set",
+          outcome: round.remainingIssueCodes.length ? "failure" : "success",
+          recoveryDepth: round.round,
+          decision: round.stopReason ? "stop-no-progress" : "continue-repair",
+          refusalReason: round.stopReason,
+          issueCodes: round.issueCodes,
+          revalidatedIssueCodes: round.remainingIssueCodes,
+          affectedFiles: validationDiagnosticMetadata(validation.blockingIssues).affectedFiles,
+          reason: round.remainingIssueCodes.length && !round.changedFilePaths.length ? "repair-produced-no-file-changes" : null,
+        }, diagnosticSink);
       }
-      payload = { ...payload, files: validation.value.files };
-      const remainingIssues = validation.blockingIssues.filter((issue) => issue.category === "quality" && issue.code !== "PROFILE_CONFIGURATION_MISMATCH");
-      const remainingProfileIssues = validation.blockingIssues.filter((issue) => issue.code === "PROFILE_CONFIGURATION_MISMATCH");
-      const remainingOutcomeIssues = validation.blockingIssues.filter((issue) => issue.category === "outcome");
-      const remainingAllIssues = [...remainingIssues, ...remainingProfileIssues, ...remainingOutcomeIssues];
       if (getVisualInspirationReferences(context).length) {
         const repairedReviewPayload = buildInspirationReviewPayload(context, validation.value.files, payload.designProfiles || [], model);
         if (repairedReviewPayload && (!usedStagedGeneration
@@ -9574,7 +9940,7 @@ async function generateProject(context, { continuation = null, generationId = ra
         const repairFindings = repairFailure.issueCodes.length
           ? ` Repair validation findings (${repairFailure.issueCodes.length}): ${repairFailure.issueCodes.join(", ")}${repairFailure.issueFields?.length ? `; mismatched profile fields: ${repairFailure.issueFields.join(", ")}` : ""}.`
           : "";
-        const message = `The generated website did not pass required quality and request-outcome checks after one targeted repair attempt. Initial frontend quality checks failed (${qualityIssues.length}); profile configuration checks failed (${initialProfileIssues.length}); request-outcome checks failed (${outcomeIssues.length}). Repair failed at ${repairFailure.stage} (${repairFailure.type}, ${repairFailure.code}${repairStatus}): ${repairFailure.explanation}${repairFindings} Initial findings: ${initialFindings}`.slice(0, 500);
+        const message = `The generated website still has blocking validation findings after up to ${MAX_STAGE_REPAIR_ROUNDS} Stage 4/5 repair rounds. Initial frontend quality checks failed (${qualityIssues.length}); profile configuration checks failed (${initialProfileIssues.length}); request-outcome checks failed (${outcomeIssues.length}). Repair failed at ${repairFailure.stage} (${repairFailure.type}, ${repairFailure.code}${repairStatus}): ${repairFailure.explanation}${repairFindings} Initial findings: ${initialFindings}`.slice(0, 500);
         console.error("Generation quality repair failed:", JSON.stringify({
           generationId,
           phase: "quality-repair",
@@ -9604,18 +9970,6 @@ async function generateProject(context, { continuation = null, generationId = ra
     }
   }
 
-  const enforceBackendIntegration = generationPlanRequiresBackend(context.generationPlan) === true
-    && (!isFollowUp || followUpAffectsBackendIntegration(context, payload, validation));
-  const backendIntegrationScopeUncertain = isFollowUp
-    && followUpBackendIntegrationScopeUncertain(context, payload, validation);
-  appendFrontendBackendIntegrationAdvisories(validation, {
-    isFollowUp,
-    generationPlan: context.generationPlan,
-    enforceBlocking: enforceBackendIntegration,
-    scopeUncertain: backendIntegrationScopeUncertain,
-    enforceCapabilityEvidence: true,
-    candidate: payload,
-  });
   let integrationIssues = validation.blockingIssues.filter((issue) => issue.category === "integration");
   if (integrationIssues.length && !backendIntegrationScopeUncertain) {
     if (usedStagedGeneration) {
@@ -9674,13 +10028,6 @@ async function generateProject(context, { continuation = null, generationId = ra
     }
     if (usedStagedGeneration && integrationIssues.length === 0) downstreamReserve.release("integrationRepair");
   }
-  if (!isFollowUp) appendFeatureObligationEvidence(validation, {
-    generationPlan: context.generationPlan,
-    generationId,
-    callBudget,
-    diagnosticSink,
-    isFollowUp,
-  });
   if (!isFollowUp && validation.blockingIssues.some((issue) => issue.category === "feature-obligation")) {
     const featureIssues = validation.blockingIssues.filter((issue) => issue.category === "feature-obligation");
     throw new ProjectGenerationError(

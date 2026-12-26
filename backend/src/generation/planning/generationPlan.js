@@ -841,11 +841,16 @@ function validateGenerationPlan(plan) {
     issues.push("INVALID_GENERATION_PLAN_NAVIGATION");
   } else {
     const navigationPageIds = plan.navigation.items.map((item) => item?.pageId);
+    const pageById = new Map((Array.isArray(plan.pages) ? plan.pages : [])
+      .filter((page) => typeof page?.id === "string")
+      .map((page) => [page.id, page]));
     if (navigationPageIds.length !== pageIds.size || new Set(navigationPageIds).size !== navigationPageIds.length
       || [...pageIds].some((id) => !navigationPageIds.includes(id))) issues.push("INVALID_GENERATION_PLAN_NAVIGATION");
     for (const item of plan.navigation.items) {
+      const page = pageById.get(item?.pageId);
       if (!pageIds.has(item?.pageId) || typeof item.label !== "string" || !validStatus(item.status)
-        || (item.target !== null && (typeof item.target !== "string" || !item.target.startsWith("/")))) issues.push("INVALID_GENERATION_PLAN_NAVIGATION");
+        || (item.target !== null && (typeof item.target !== "string" || !item.target.startsWith("/")))
+        || (plan.navigation.mode === "multi-page" && item.target !== page?.route)) issues.push("INVALID_GENERATION_PLAN_NAVIGATION");
     }
     for (const relationship of plan.navigation.relationships) {
       if (!normalizedName(relationship?.id) || !validStatus(relationship?.status)

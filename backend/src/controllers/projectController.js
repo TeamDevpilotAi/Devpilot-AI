@@ -3,6 +3,7 @@ const { randomUUID } = require("node:crypto");
 
 const Project = require("../models/Project");
 const User = require("../models/User");
+const { getWebsiteGenerationUsage } = require("./subscriptionController");
 const Asset = require("../models/Asset");
 const { normalizeAssetSelections } = require("../services/projectAssetSelections");
 const { getGenerationFailureResponse } = require("../services/generationFailureResponse");
@@ -433,6 +434,17 @@ const shouldValidateEffectiveRequirements = (project, body) => (
 
 const createProject = async (req, res) => {
   try {
+    const usage = await getWebsiteGenerationUsage(req.userId);
+    if (usage.used >= usage.limit) {
+      return res.status(403).json({
+        success: false,
+        code: "PLAN_GENERATION_LIMIT_REACHED",
+        plan: usage.plan,
+        limit: usage.limit,
+        used: usage.used,
+        message: `You have used all ${usage.limit} website generations on your ${usage.plan[0].toUpperCase()}${usage.plan.slice(1)} plan. Choose a plan with a higher limit to generate another website.`,
+      });
+    }
     const body = req.body || {};
     const project = await Project.create({
       user: req.userId,
@@ -933,12 +945,26 @@ const generateProjectForUser = async (req, res) => {
   try {
     const project = await Project.findOne({ _id: id, user: req.userId });
     if (!project) return res.status(404).json({ success: false, message: "Project not found." });
-    const generationUser = await User.findById(req.userId).select("userType");
+    const generationUser = await User.findById(req.userId).select("userType subscription");
     if (!generationUser?.userType) {
       return res.status(403).json({ success: false, message: "A valid user persona is required before generating a project." });
     }
     if (!project.prompt?.trim()) {
       return res.status(400).json({ success: false, message: "Add a project prompt before generating." });
+    }
+    const isNewWebsiteGeneration = !Array.isArray(project.generatedFiles) || project.generatedFiles.length === 0;
+    if (isNewWebsiteGeneration) {
+      const usage = await getWebsiteGenerationUsage(req.userId, generationUser.subscription);
+      if (usage.used >= usage.limit) {
+        return res.status(403).json({
+          success: false,
+          code: "PLAN_GENERATION_LIMIT_REACHED",
+          plan: usage.plan,
+          limit: usage.limit,
+          used: usage.used,
+          message: `You have used all ${usage.limit} website generations on your ${usage.plan[0].toUpperCase()}${usage.plan.slice(1)} plan. Choose a plan with a higher limit to generate another website.`,
+        });
+      }
     }
     const checkedRequirements = validateProjectRequirements(project, {
       allowLegacyEmptyAssets: project.assetsSkipped == null

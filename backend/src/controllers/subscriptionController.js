@@ -1,4 +1,49 @@
 const User = require("../models/User");
+const Project = require("../models/Project");
+
+const PLAN_LIMITS = Object.freeze({ free: 3, pro: 10, team: 20 });
+
+function getPlanLimit(plan) {
+  return PLAN_LIMITS[plan] || PLAN_LIMITS.free;
+}
+
+async function getWebsiteGenerationUsage(userId, subscription = null) {
+  const accountSubscription = subscription || (await User.findById(userId).select("subscription"))?.subscription;
+  const plan = accountSubscription?.status === "active" ? accountSubscription.plan : "free";
+  const used = await Project.countDocuments({ user: userId, "generatedFiles.0": { $exists: true } });
+  const limit = getPlanLimit(plan);
+  return { plan, limit, used, remaining: Math.max(0, limit - used) };
+}
+
+async function getSubscriptionSummary(req, res) {
+  try {
+    const user = await User.findById(req.userId).select("email subscription");
+    if (!user) return res.status(404).json({ success: false, message: "Account not found." });
+    const usage = await getWebsiteGenerationUsage(req.userId, user.subscription);
+    return res.json({ success: true, subscription: user.subscription || null, usage });
+  } catch {
+    return res.status(500).json({ success: false, message: "Could not load subscription details." });
+  }
+}
+
+async function selectPlan(req, res) {
+  const plan = typeof req.body?.planId === "string" ? req.body.planId.trim().toLowerCase() : "";
+  if (!Object.hasOwn(PLAN_LIMITS, plan)) {
+    return res.status(400).json({ success: false, message: "Choose a valid plan." });
+  }
+  try {
+    const user = await User.findByIdAndUpdate(
+      req.userId,
+      { $set: { subscription: { plan, status: "active", simulated: true, activatedAt: new Date(), canceledAt: null } } },
+      { new: true, runValidators: true },
+    ).select("email subscription");
+    if (!user) return res.status(404).json({ success: false, message: "Account not found." });
+    const usage = await getWebsiteGenerationUsage(req.userId, user.subscription);
+    return res.json({ success: true, message: `${plan[0].toUpperCase()}${plan.slice(1)} plan selected. No payment was taken.`, subscription: user.subscription, usage });
+  } catch {
+    return res.status(500).json({ success: false, message: "Could not update your plan." });
+  }
+}
 
 // This is demo configuration, not a payment processor or merchant price.
 const DEMO_PRO_PLAN = Object.freeze({
@@ -84,4 +129,4 @@ async function cancelSubscription(req, res) {
   }
 }
 
-module.exports = { getCheckoutSummary, simulateCheckout, cancelSubscription, DEMO_PRO_PLAN };
+module.exports = { getCheckoutSummary, simulateCheckout, cancelSubscription, getSubscriptionSummary, selectPlan, getPlanLimit, getWebsiteGenerationUsage, PLAN_LIMITS, DEMO_PRO_PLAN };

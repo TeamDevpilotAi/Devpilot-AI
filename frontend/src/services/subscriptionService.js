@@ -23,12 +23,31 @@ export const simulateDemoCheckout = (outcome) => requestDemoCheckout('POST', cre
 
 export async function refreshDemoSubscription() {
   const revision = getCurrentUserRevision()
-  const summary = await getDemoCheckoutSummary()
+  const token = localStorage.getItem('token')
+  const response = await fetch(`${API_URL}/subscriptions/me`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  })
+  const summary = await response.json().catch(() => ({}))
+  if (!response.ok || !summary.success) throw new Error(summary.message || 'Unable to load subscription details.')
   const currentUser = getCurrentUser()
-  if (currentUser && currentUser.email === summary.accountEmail && getCurrentUserRevision() === revision) {
+  if (currentUser && getCurrentUserRevision() === revision) {
     setCurrentUser({ ...currentUser, subscription: summary.subscription || null })
   }
   return summary
+}
+
+export async function selectSubscriptionPlan(planId) {
+  const token = localStorage.getItem('token')
+  const response = await fetch(`${API_URL}/subscriptions/select-plan`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ planId }),
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok || !data.success) throw new Error(data.message || 'Unable to select this plan.')
+  const currentUser = getCurrentUser()
+  if (currentUser) setCurrentUser({ ...currentUser, subscription: data.subscription })
+  return data
 }
 
 export async function cancelDemoSubscription() {

@@ -11,7 +11,7 @@ import AssetUploader from '../../components/AssetUploader'
 import { deleteAsset, formatAssetSize, listAssets } from '../../services/assetService'
 import { dashboardPageStyles } from './DashboardPage.styles'
 import { setCurrentUser, useCurrentUser } from '../../services/authService'
-import { cancelDemoSubscription, refreshDemoSubscription } from '../../services/subscriptionService'
+import { cancelDemoSubscription, refreshDemoSubscription, selectSubscriptionPlan } from '../../services/subscriptionService'
 import { getCurrentPlanId, hasActiveProSubscription } from '../../utils/subscription'
 
 const InspirationGallery = lazy(() => import('./components/InspirationGallery'))
@@ -36,11 +36,13 @@ const buttonMotion = { duration: 0.2, ease: 'easeOut' }
 const DASHBOARD_PLANS = [
   {
     id: 'free',
+    limit: 3,
     name: 'Free',
     description: 'For exploring DevPilot and turning your first ideas into working projects.',
     price: '$0',
     period: '',
     features: [
+      '3 website generations',
       'Prompt Builder',
       'Requirements flow',
       'Inspiration Gallery browsing',
@@ -50,11 +52,13 @@ const DASHBOARD_PLANS = [
   },
   {
     id: 'pro',
+    limit: 10,
     name: 'Pro',
     description: 'For developers and builders who want to create, iterate, and ship faster.',
     price: '$19',
     period: '/ month',
     features: [
+      '10 website generations',
       'Everything in Free',
       'Increased AI generation capacity',
       'More project workspace room',
@@ -66,11 +70,13 @@ const DASHBOARD_PLANS = [
   },
   {
     id: 'team',
+    limit: 20,
     name: 'Team',
     description: 'For teams building and managing products together with DevPilot AI.',
     price: '$49',
     period: '/ month',
     features: [
+      '20 website generations',
       'Everything in Pro',
       'Team collaboration',
       'Shared projects',
@@ -428,11 +434,28 @@ function DashboardRouteLoader() {
 
 export function PricingPage() {
   const { user } = useOutletContext()
-  const navigate = useNavigate()
   const currentPlan = getCurrentPlanId(user)
   const shouldReduceMotion = useReducedMotion()
-  const [isTeamNoticeOpen, setIsTeamNoticeOpen] = useState(false)
+  const [selectedPlan, setSelectedPlan] = useState(null)
+  const [selectionBusy, setSelectionBusy] = useState(false)
+  const [selectionError, setSelectionError] = useState('')
+  const [selectionNotice, setSelectionNotice] = useState('')
   const [isComparisonOpen, setIsComparisonOpen] = useState(false)
+
+  async function confirmPlan() {
+    if (!selectedPlan || selectionBusy) return
+    setSelectionBusy(true)
+    setSelectionError('')
+    try {
+      const result = await selectSubscriptionPlan(selectedPlan.id)
+      setSelectionNotice(result.message)
+      setSelectedPlan(null)
+    } catch (error) {
+      setSelectionError(error.message || 'Unable to select this plan.')
+    } finally {
+      setSelectionBusy(false)
+    }
+  }
   return (
     <>
       <section className={dashboardPageStyles.pricingSection} aria-labelledby="pricing-heading">
@@ -447,7 +470,7 @@ export function PricingPage() {
             Build more. Pay less.
           </h1>
           <p className={dashboardPageStyles.pricingCopy}>
-            Start free, then upgrade when your projects demand more.
+            Select the number of complete websites your account can generate. No payment is taken.
           </p>
         </motion.div>
 
@@ -459,8 +482,7 @@ export function PricingPage() {
               currentPlan={currentPlan}
               index={index}
               shouldReduceMotion={shouldReduceMotion}
-              onUpgrade={() => navigate('/checkout', { state: { checkoutFrom: '/dashboard/pricing' } })}
-              onTeamContact={() => setIsTeamNoticeOpen(true)}
+              onPlanSelect={() => { setSelectionError(''); setSelectionNotice(''); setSelectedPlan(plan) }}
             />
           ))}
         </div>
@@ -495,25 +517,29 @@ export function PricingPage() {
         </AnimatePresence>
 
         <p className={dashboardPageStyles.pricingNote}>
-          Pro checkout is a simulated university demo. No payment is processed.
+          Selecting a plan changes your generation limit. No payment is taken.
         </p>
+        {selectionNotice && <p className="mt-4 text-sm text-green-800" role="status">{selectionNotice}</p>}
         <ManageSubscriptionSection />
       </section>
 
-      <AnimatePresence>
-        {isTeamNoticeOpen && (
-          <TeamUnavailableDialog
-            onClose={() => setIsTeamNoticeOpen(false)}
-            shouldReduceMotion={shouldReduceMotion}
-          />
-        )}
-      </AnimatePresence>
+      {selectedPlan && <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !selectionBusy) setSelectedPlan(null) }}>
+        <section role="dialog" aria-modal="true" aria-labelledby="dashboard-select-plan-title" className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+          <h2 id="dashboard-select-plan-title" className="text-2xl font-semibold">Choose {selectedPlan.name}</h2>
+          <p className="mt-3 text-sm leading-6 text-[#60605c]">This sets your account limit to {selectedPlan.limit} completed website generations. No payment is taken.</p>
+          {selectionError && <p className="mt-4 text-sm text-red-700" role="alert">{selectionError}</p>}
+          <div className="mt-6 grid gap-3 sm:grid-cols-2">
+            <button type="button" disabled={selectionBusy} onClick={confirmPlan} className="min-h-11 rounded-xl bg-[#171717] px-4 py-3 text-sm font-semibold text-white disabled:opacity-60">{selectionBusy ? 'Saving…' : 'Confirm selection'}</button>
+            <button type="button" disabled={selectionBusy} onClick={() => setSelectedPlan(null)} className="min-h-11 rounded-xl border border-[#d9d9d4] px-4 py-3 text-sm font-medium disabled:opacity-60">Go back</button>
+          </div>
+        </section>
+      </div>}
 
     </>
   )
 }
 
-function PricingPlanCard({ plan, currentPlan, index, shouldReduceMotion, onUpgrade, onTeamContact }) {
+function PricingPlanCard({ plan, currentPlan, index, shouldReduceMotion, onPlanSelect }) {
   const isCurrent = currentPlan === plan.id
   const isPro = plan.id === 'pro'
   const isTeam = plan.id === 'team'
@@ -572,62 +598,17 @@ function PricingPlanCard({ plan, currentPlan, index, shouldReduceMotion, onUpgra
       <PricingFeatureList features={plan.features} shouldReduceMotion={shouldReduceMotion} indexOffset={index} />
 
       <div className={dashboardPageStyles.planActions}>
-        {isCurrent ? (
-          <CurrentPlanButton primary={isPro} />
-        ) : isIncludedInTeam ? (
-          <button
-            type="button"
-            disabled
-            className={dashboardPageStyles.currentButton}
-          >
-            Included in Team
-          </button>
-        ) : isPro ? (
-          <motion.button
-            type="button"
-            onClick={onUpgrade}
-            className={dashboardPageStyles.darkPlanButton}
-            whileHover={shouldReduceMotion ? undefined : { y: -1 }}
-            whileTap={shouldReduceMotion ? undefined : { scale: 0.98 }}
-            transition={buttonMotion}
-          >
-            Upgrade to Pro
-            <motion.span
-              aria-hidden="true"
-              className={dashboardPageStyles.planButtonIcon}
-              whileHover={shouldReduceMotion ? undefined : { x: 2 }}
-              transition={{ duration: 0.18, ease: 'easeOut' }}
-            >
-              -&gt;
-            </motion.span>
-          </motion.button>
-        ) : isTeam ? (
-          <motion.button
-            type="button"
-            onClick={onTeamContact}
-            className={dashboardPageStyles.lightPlanButton}
-            whileHover={shouldReduceMotion ? undefined : { y: -1 }}
-            whileTap={shouldReduceMotion ? undefined : { scale: 0.98 }}
-            transition={buttonMotion}
-          >
-            Contact Us
-            <motion.span
-              aria-hidden="true"
-              className={dashboardPageStyles.planButtonIcon}
-              whileHover={shouldReduceMotion ? undefined : { x: 2 }}
-              transition={{ duration: 0.18, ease: 'easeOut' }}
-            >
-              -&gt;
-            </motion.span>
-          </motion.button>
-        ) : (
-          <Link
-            to="/prompt"
-            className={dashboardPageStyles.contactButton}
-          >
-            Start Building
-          </Link>
-        )}
+        <motion.button
+          type="button"
+          disabled={isCurrent}
+          onClick={onPlanSelect}
+          className={isPro ? dashboardPageStyles.darkPlanButton : dashboardPageStyles.lightPlanButton}
+          whileHover={shouldReduceMotion || isCurrent ? undefined : { y: -1 }}
+          whileTap={shouldReduceMotion || isCurrent ? undefined : { scale: 0.98 }}
+          transition={buttonMotion}
+        >
+          {isCurrent ? 'Current plan' : `Select ${plan.name}`}
+        </motion.button>
       </div>
     </motion.article>
   )
@@ -911,8 +892,8 @@ function ManageSubscriptionSection() {
     <section className="mt-6 rounded-2xl border border-[#e5e5e1] bg-white p-5 shadow-sm sm:p-7" aria-labelledby="manage-subscription-title">
       <div className="flex flex-wrap items-start justify-between gap-5">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#777]">Account billing</p>
-          <h2 id="manage-subscription-title" className="mt-2 text-xl font-semibold">Manage Subscription</h2>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#777]">Account plan</p>
+          <h2 id="manage-subscription-title" className="mt-2 text-xl font-semibold">Generation allowance</h2>
           {loadState === 'loading' ? <p className="mt-3 text-sm text-[#666]" role="status">Checking your saved subscription…</p> : loadState === 'error' ? <div className="mt-3" role="alert"><p className="text-sm text-red-800">{loadError}</p><button type="button" onClick={retryRefresh} className="mt-2 min-h-9 text-sm font-medium underline underline-offset-4">Retry</button></div> : <div className="mt-3 space-y-1 text-sm" aria-live="polite"><p><span className="font-medium">Current Plan:</span> {`${planId.charAt(0).toUpperCase()}${planId.slice(1)}`}</p><p><span className="font-medium">Subscription status:</span> {activePro ? 'Active' : subscriptionStatus === 'canceled' ? 'Canceled' : 'No active subscription'}</p></div>}
         </div>
         {loadState === 'ready' && activePro && <button type="button" onClick={() => { setCancelError(''); setConfirmOpen(true) }} className="min-h-11 rounded-xl border border-red-200 px-5 py-3 text-sm font-semibold text-red-800 hover:border-red-400 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-800">Cancel Subscription</button>}

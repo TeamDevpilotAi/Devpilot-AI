@@ -1,46 +1,48 @@
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react'
-import { useNavigate } from 'react-router-dom'
-import useLandingNavigation from '../../../hooks/useLandingNavigation'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { getToken, useCurrentUser } from '../../../services/authService'
+import { selectSubscriptionPlan } from '../../../services/subscriptionService'
+import { getCurrentPlanId } from '../../../utils/subscription'
 import { pricingStyles } from './PricingSection.styles'
 
 const PLANS = [
   {
+    id: 'free',
+    limit: 3,
     name: 'Free',
     price: '$0',
     period: '',
     description: 'For exploring DevPilot AI and turning your first ideas into structured projects.',
-    features: ['Starter project access', 'AI website generation - in development', 'Live preview - coming next', 'Basic code export - planned'],
-    action: 'Try for Free',
-    href: '/prompt',
-    intent: 'start',
+    features: ['3 website generations', 'Project dashboard', 'Generated project export'],
+    action: 'Select Free',
   },
   {
+    id: 'pro',
+    limit: 10,
     name: 'Pro',
     price: '$19',
     period: '/ month',
     description: 'For developers who want more room to shape and continue project context.',
-    features: ['Unlimited projects - planned', 'Advanced AI generation - in development', 'Live preview & editing - coming next', 'Full code export - planned', 'Priority generation - planned'],
-    action: 'Go Pro',
-    href: '/dashboard/pricing',
-    intent: 'upgrade',
+    features: ['10 website generations', 'Everything in Free', 'More room to build and iterate'],
+    action: 'Select Pro',
     featured: true,
   },
   {
+    id: 'team',
+    limit: 20,
     name: 'Team',
     price: '$49',
     period: '/ month',
     description: 'For teams evaluating a future professional DevPilot AI workflow.',
-    features: ['Everything in Pro - planned', 'Team collaboration - planned', 'Shared projects - planned', 'Higher generation limits - planned', 'Team workspace - planned'],
-    action: 'Contact Us',
-    href: '/contact',
-    intent: 'contact',
+    features: ['20 website generations', 'Everything in Pro', 'Highest generation limit'],
+    action: 'Select Team',
   },
 ]
 
 const REVEAL_EASE = [0.16, 1, 0.3, 1]
 
-function PricingCard({ plan, progress, index, shouldReduceMotion, onPlanAction }) {
+function PricingCard({ plan, progress, index, shouldReduceMotion, currentPlan, onPlanAction }) {
   const start = 0.2 + index * 0.12
   const end = start + 0.32
   const opacity = useTransform(progress, [start, end], [0, 1])
@@ -82,13 +84,9 @@ function PricingCard({ plan, progress, index, shouldReduceMotion, onPlanAction }
           ))}
         </ul>
 
-        <a
-          className={`${pricingStyles.cardCta} ${plan.featured ? pricingStyles.featuredCta : ''}`}
-          href={plan.href}
-          onClick={(event) => onPlanAction(event, plan)}
-        >
-          {plan.action}
-        </a>
+        <button type="button" disabled={currentPlan === plan.id} aria-label={currentPlan === plan.id ? `${plan.name} is your current plan` : `Select ${plan.name} plan`} className={`${pricingStyles.cardCta} ${plan.featured ? pricingStyles.featuredCta : ''} disabled:cursor-default disabled:opacity-60`} onClick={() => onPlanAction(plan)}>
+          {currentPlan === plan.id ? 'Current plan' : plan.action}
+        </button>
       </article>
     </motion.div>
   )
@@ -101,21 +99,42 @@ export default function PricingSection({ headingLevel: Heading = 'h2' }) {
   const headerOpacity = useTransform(scrollYProgress, [0, 0.32], [0, 1])
   const headerY = useTransform(scrollYProgress, [0, 0.32], [24, 0])
   const navigate = useNavigate()
-  const { handleGoPro, handleStartBuilding } = useLandingNavigation()
+  const location = useLocation()
+  const user = useCurrentUser()
+  const currentPlan = getCurrentPlanId(user)
+  const [selectedPlan, setSelectedPlan] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
 
-  function handlePlanAction(event, plan) {
-    if (plan.intent === 'upgrade') {
-      handleGoPro(event)
+  useEffect(() => {
+    const plan = PLANS.find((item) => item.id === location.state?.selectedPlanId)
+    if (plan) setSelectedPlan(plan)
+  }, [location.state?.selectedPlanId])
+
+  function requestPlanSelection(plan) {
+    setError('')
+    setNotice('')
+    if (!getToken() || !user) {
+      navigate('/login', { state: { from: location.pathname, selectedPlanId: plan.id } })
       return
     }
+    setSelectedPlan(plan)
+  }
 
-    if (plan.intent === 'contact') {
-      event.preventDefault()
-      navigate('/contact')
-      return
+  async function confirmPlanSelection() {
+    if (!selectedPlan || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const result = await selectSubscriptionPlan(selectedPlan.id)
+      setNotice(result.message)
+      setSelectedPlan(null)
+    } catch (selectionError) {
+      setError(selectionError.message || 'Unable to select this plan.')
+    } finally {
+      setBusy(false)
     }
-
-    handleStartBuilding(event)
   }
 
   return (
@@ -138,7 +157,7 @@ export default function PricingSection({ headingLevel: Heading = 'h2' }) {
             Build more. Pay less.
           </Heading>
           <p className={pricingStyles.subheading}>
-            Start free, then explore paid tiers as DevPilot's generation and billing capabilities grow.
+            Choose a plan to set your website generation limit. Plan selection does not take payment.
           </p>
         </motion.div>
 
@@ -150,10 +169,24 @@ export default function PricingSection({ headingLevel: Heading = 'h2' }) {
               progress={scrollYProgress}
               index={index}
               shouldReduceMotion={shouldReduceMotion}
-              onPlanAction={handlePlanAction}
+              currentPlan={currentPlan}
+              onPlanAction={requestPlanSelection}
             />
           ))}
         </div>
+        {notice && <p className="mt-6 text-center text-sm text-green-800" role="status">{notice}</p>}
+        {selectedPlan && <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setSelectedPlan(null) }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="select-plan-title" className="w-full max-w-md rounded-2xl bg-white p-6 text-left shadow-2xl">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#73736e]">Plan selection</p>
+            <h2 id="select-plan-title" className="mt-2 text-2xl font-semibold">Choose {selectedPlan.name}</h2>
+            <p className="mt-3 text-sm leading-6 text-[#60605c]">This sets your account limit to {selectedPlan.limit} completed website generations. No payment is taken.</p>
+            {error && <p className="mt-4 text-sm text-red-700" role="alert">{error}</p>}
+            <div className="mt-6 grid gap-3 sm:grid-cols-2">
+              <button type="button" disabled={busy} onClick={confirmPlanSelection} className="min-h-11 rounded-xl bg-[#171717] px-4 py-3 text-sm font-semibold text-white disabled:opacity-60">{busy ? 'Saving…' : 'Confirm selection'}</button>
+              <button type="button" disabled={busy} onClick={() => setSelectedPlan(null)} className="min-h-11 rounded-xl border border-[#d9d9d4] px-4 py-3 text-sm font-medium disabled:opacity-60">Go back</button>
+            </div>
+          </section>
+        </div>}
       </div>
     </section>
   )

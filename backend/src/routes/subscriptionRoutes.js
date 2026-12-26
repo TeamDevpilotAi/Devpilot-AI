@@ -1,9 +1,9 @@
 const express = require("express");
-const { getCheckoutSummary, simulateCheckout, cancelSubscription } = require("../controllers/subscriptionController");
+const { cancelSubscription, getSubscriptionSummary, selectPlan } = require("../controllers/subscriptionController");
 
 const router = express.Router();
-router.get("/demo-checkout", getCheckoutSummary);
-router.post("/demo-checkout", simulateCheckout);
 router.post("/cancel", cancelSubscription);
+router.get("/me", getSubscriptionSummary);
+router.post("/select-plan", selectPlan);
 
 module.exports = router;

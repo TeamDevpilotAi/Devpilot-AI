@@ -31,7 +31,6 @@ const ProductsPage = lazy(() => import('./pages/Products/ProductsPage'))
 const BusinessPage = lazy(() => import('./pages/Business/BusinessPage'))
 const PricingPage = lazy(() => import('./pages/Pricing/PricingPage'))
 const ContactPage = lazy(() => import('./pages/Contact/ContactPage'))
-const CheckoutPage = lazy(() => import('./pages/Checkout/CheckoutPage'))
 
 const loadDashboardModule = () => import('./pages/Dashboard/DashboardPage')
 const DashboardPage = lazy(loadDashboardModule)
@@ -163,7 +162,7 @@ function App() {
           <Route path="/business" element={<BusinessPage />} />
           <Route path="/pricing" element={<PricingPage />} />
           <Route path="/contact" element={<ContactPage />} />
-          <Route path="/checkout" element={<ProtectedRoute>{() => <CheckoutPage />}</ProtectedRoute>} />
+          <Route path="/checkout" element={<Navigate to="/pricing" replace />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/signup" element={<SignupPage />} />

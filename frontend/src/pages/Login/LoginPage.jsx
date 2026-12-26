@@ -106,7 +106,7 @@ export default function LoginPage() {
 
       setStatus('success')
 
-      navigate(redirectPath, { replace: true, state: location.state?.checkoutFrom ? { checkoutFrom: location.state.checkoutFrom } : undefined })
+      navigate(redirectPath, { replace: true, state: { ...(location.state?.checkoutFrom ? { checkoutFrom: location.state.checkoutFrom } : {}), ...(location.state?.selectedPlanId ? { selectedPlanId: location.state.selectedPlanId } : {}) } })
     } catch (error) {
       setStatus('error')
 

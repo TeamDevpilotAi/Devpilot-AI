@@ -1536,8 +1536,8 @@ const exportProject = async (req, res) => {
     if (!project) {
       return res.status(404).json({ success: false, message: "Project not found." });
     }
-    if (project.generationStatus !== "completed" || !Array.isArray(project.generatedFiles) || !project.generatedFiles.length) {
-      return res.status(409).json({ success: false, message: "This project has no completed files to export." });
+    if (!Array.isArray(project.generatedFiles) || !project.generatedFiles.length) {
+      return res.status(409).json({ success: false, message: "This project has no saved files to export." });
     }
 
     const entries = [];

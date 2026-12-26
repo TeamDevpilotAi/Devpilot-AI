@@ -21,9 +21,16 @@ export function useProjectGenerationProgress(projectId, active) {
       try {
         const result = await getProjectGenerationProgress(projectId)
         if (disposed) return
-        setProgress(result?.active && typeof result.progress?.message === 'string'
-          ? result.progress
-          : null)
+        if (!result || typeof result.generationStatus !== 'string') {
+          setProgress(null)
+          return
+        }
+        setProgress({
+          ...(result?.active && typeof result.progress?.message === 'string' ? result.progress : {}),
+          active: result.active === true,
+          generationStatus: result.generationStatus,
+          generationError: typeof result.generationError === 'string' ? result.generationError : '',
+        })
       } catch {
         // The generation request remains authoritative; keep the last visible update.
       } finally {

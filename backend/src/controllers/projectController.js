@@ -1227,13 +1227,15 @@ const getProjectGenerationRuns = async (req, res) => {
 const getProjectGenerationProgress = async (req, res) => {
   try {
     if (!isValidProjectId(req.params.id)) return res.status(400).json({ success: false, message: "Invalid project ID." });
-    const project = await Project.findOne({ _id: req.params.id, user: req.userId }).select("generationStatus").lean();
+    const project = await Project.findOne({ _id: req.params.id, user: req.userId }).select("generationStatus generationError").lean();
     if (!project) return res.status(404).json({ success: false, message: "Project not found." });
     const active = project.generationStatus === "generating";
     const progress = activeGenerationProgress.get(req.params.id);
     return res.status(200).json({
       success: true,
       active,
+      generationStatus: project.generationStatus,
+      generationError: active ? "" : (project.generationError || ""),
       progress: active
         ? (progress ? { phase: progress.phase, message: progress.message, batchIndex: progress.batchIndex || null, totalBatches: progress.totalBatches || null, updatedAt: progress.updatedAt } : {
           phase: "starting",

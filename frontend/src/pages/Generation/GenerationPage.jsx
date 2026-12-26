@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from 'motion/react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { generateProject, getProject } from '../../services/projectService'
 import { useProjectGenerationProgress } from '../../hooks/useProjectGenerationProgress'
@@ -71,8 +71,44 @@ export default function GenerationPage() {
   const [generationError, setGenerationError] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [batchProgress, setBatchProgress] = useState('')
+  const reconciledTerminalStatusRef = useRef('')
   const projectId = project?._id
   const liveProgress = useProjectGenerationProgress(projectId, isSubmitting || project?.generationStatus === 'generating')
+
+  useEffect(() => {
+    const terminalStatus = liveProgress?.generationStatus
+    if (liveProgress?.active !== false || project?.generationStatus !== 'generating'
+      || !['completed', 'failed'].includes(terminalStatus) || !projectId) return undefined
+    const reconciliationKey = `${projectId}:${terminalStatus}:${liveProgress.generationError || ''}`
+    if (reconciledTerminalStatusRef.current === reconciliationKey) return undefined
+    reconciledTerminalStatusRef.current = reconciliationKey
+
+    let isCurrent = true
+    setIsSubmitting(false)
+    setBatchProgress('')
+    const terminalError = typeof liveProgress.generationError === 'string' && liveProgress.generationError.trim()
+      ? liveProgress.generationError
+      : 'Generation failed. Please review the project status and try again.'
+    setGenerationError(terminalStatus === 'failed' ? terminalError : '')
+    if (terminalStatus === 'failed') {
+      setProject((current) => current && current._id === projectId
+        ? { ...current, generationStatus: 'failed', generationError: terminalError }
+        : current)
+      return () => { isCurrent = false }
+    }
+
+    getProject(projectId)
+      .then((data) => {
+        const terminalProject = getProjectFromResponse(data)
+        if (isCurrent && terminalProject) setProject(terminalProject)
+      })
+      .catch(() => {
+        if (isCurrent) setProject((current) => current && current._id === projectId
+          ? { ...current, generationStatus: 'completed', generationError: '' }
+          : current)
+      })
+    return () => { isCurrent = false }
+  }, [liveProgress, project?.generationStatus, projectId])
 
   const loadProject = useCallback(async () => {
     const projectId = sessionStorage.getItem(PROJECT_ID_KEY)
@@ -106,6 +142,7 @@ export default function GenerationPage() {
     setIsSubmitting(true)
     setGenerationError('')
     setBatchProgress('Preparing requirements and generating frontend and backend files.')
+    reconciledTerminalStatusRef.current = ''
     setProject((current) => current ? { ...current, generationStatus: 'generating', generationError: '' } : current)
     try {
       const data = await generateProject(projectId, '', (done, total) => {

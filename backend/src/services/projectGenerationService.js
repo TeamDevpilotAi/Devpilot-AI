@@ -244,10 +244,10 @@ const STAGED_WORKLOAD_CATEGORY_WEIGHTS = Object.freeze({
 });
 const VISUAL_SPECIFICATION_VERSION = 1;
 // The plan is a required part of the staged manifest. Eight KB was too tight
-// for a bounded five-page plan with explicit media slots even after local
-// whitespace normalization. Keep the aggregate limit well below the Stage A
-// output budget while allowing the supported page/asset scope to survive.
-const MAX_VISUAL_SPECIFICATION_BYTES = 12288;
+// for a bounded multi-page plan with explicit media slots even after local
+// whitespace normalization. Keep a finite aggregate limit while allowing the
+// supported page and asset scope to survive.
+const MAX_VISUAL_SPECIFICATION_BYTES = 50 * 1024;
 const MAX_VISUAL_SPECIFICATION_INPUT_BYTES = MAX_VISUAL_SPECIFICATION_BYTES * 2;
 const VISUAL_MEDIA_TYPES = new Set(["photography", "portfolio-media", "product-visual", "illustration", "typography-led", "none"]);
 const stagedPayloadDiagnostics = new WeakMap();
@@ -2553,14 +2553,15 @@ Use assetManifest as the authoritative per-file configuration. Keep each item's 
 
 const ASSET_REFERENCE_INSTRUCTIONS = `ASSET URL CONTRACT: For a selected renderable asset, assetManifest.trustedReference is the authoritative HTTPS delivery URL (Cloudinary for user uploads or an approved external provider URL for sourced content). Put that exact URL into a rendered media reference, such as <img src="exact trustedReference URL" alt="..." /> or a CSS background-image url(...). The image_url input, when present, lets you inspect the image; it does not render the image in the generated website. Do not use only the original filename, an asset ID, or the image input as a substitute for the trustedReference URL. For sourced content, preserve the supplied photographer and provider attribution metadata as a visible or linked credit where appropriate. A design-reference remains guidance and is not required to appear as page content.`;
 
-const STAGE_A_VISUAL_PLANNING_CONTRACT = `CATEGORY-AWARE PLANNING: Infer the requested website category and audience before listing files. Plan a compact page-by-page composition with a distinct hero treatment, ordered sections, content density, shared design tokens, responsive behavior, and purposeful interaction guidance. Establish one main-landmark owner for the composed route tree and keep routed pages and reusable children free of nested main landmarks when the shell owns main. For portfolios, agencies, restaurants, travel, e-commerce, and other media-led categories, plan meaningful image/media slots and attach only trusted renderable assetIds to the files that will actually render them. A visual reference is design guidance, not content. If no trusted content asset fits, plan a confident typography-led or illustration-free treatment rather than inventing URLs. Avoid duplicate desktop/mobile navigation trees, default list markers, empty placeholder sections, oversized text-only heroes, and repeated generic card grids. When an external sourced asset is assigned, preserve its photographer and source metadata so Stage B can render a nearby attribution link. Keep this mandatory design plan compact so required manifest files, dependency correctness, and asset assignments remain bounded.`;
+const STAGE_A_VISUAL_PLANNING_CONTRACT = `CATEGORY-AWARE PLANNING: Infer the requested website category and audience before listing files. Plan a compact page-by-page composition with a distinct hero treatment, ordered sections, content density, shared design tokens, responsive behavior, and purposeful interaction guidance. Preserve the exact planned page-to-route map from generationPlan. Assign one shared frontend route-tree owner covering every requested page and a distinct page renderer owner for each page; prefer the declared frontend/src/App.jsx as the route-tree owner. Establish one main-landmark owner for the composed route tree and keep routed pages and reusable children free of nested main landmarks when the shell owns main. For portfolios, agencies, restaurants, travel, e-commerce, and other media-led categories, plan meaningful image/media slots and attach only trusted renderable assetIds to the files that will actually render them. A visual reference is design guidance, not content. If no trusted content asset fits, plan a confident typography-led or illustration-free treatment rather than inventing URLs. Avoid duplicate desktop/mobile navigation trees, default list markers, empty placeholder sections, oversized text-only heroes, and repeated generic card grids. When an external sourced asset is assigned, preserve its photographer and source metadata so Stage B can render a nearby attribution link. Keep this mandatory design plan compact so required manifest files, dependency correctness, and asset assignments remain bounded.`;
 function backendImplementationGuidance(context) {
   const capabilities = context?.generationPlan?.backendCapabilities || [];
   if (!capabilities.some((item) => item.status === "known")) return "";
   const starter = capabilities.some((item) => item.sourceFeature === "Default MERN starter");
   return (starter
-    ? " The provided default MERN starter has a platform-defined public GET /api/ready endpoint. Implement it in the Express entry module, returning actual Mongoose connection readiness and 503 when disconnected. No business API or authentication is implied."
-    : " Use HTTP methods, paths, and entities explicitly requested in the project brief as implementation conventions. Record these consistently in sharedContracts and implement the same contract in each applicable file. Do not leave agreed routes as unconfigured adapter stubs.")
+    ? " The provided default MERN starter has a platform-defined public GET /api/ready endpoint. Implement it directly as app.get('/api/ready', ...) in backend/src/app.js, returning actual Mongoose connection readiness and 503 when disconnected. No business API or authentication is implied."
+    : " Use HTTP methods, paths, and entities explicitly requested in the project brief as implementation conventions. Record each exact method, literal path, request/response fields, persistence, and authentication decision in sharedContracts and implement the same contract in each applicable file. Do not leave agreed routes as unconfigured adapter stubs.")
+    + " Register each required backend endpoint directly on the top-level Express app in backend/src/app.js with a literal path. Avoid Express.Router, mounted routers, loops, and computed route methods or paths so the planned backend capabilities remain easy to verify."
     + " Use a single top-level const app = express() in the backend entry file with explicit app.get/post calls and app.listen. Use express.json() and express.static() as needed. Put validation and error handling in route handlers with a shared error helper. Only read the database setting in server.js using const uri = process.env.MONGODB_URI; guard uri before mongoose.connect(uri). In app.js use the existing Mongoose connection and never declare database configuration, example credentials or environment metadata. For .env.example use only MONGODB_URI=your_mongodb_connection_string_here and PORT=5000 and declare models using const schema = new mongoose.Schema({...}) and mongoose.model with a literal model name. Use flat React Router routes with static page paths. Keep Routes directly inside BrowserRouter or a context provider. Each named page must be a distinct direct import rendered as an element on its own literal path. Use a single unconditional JSX return per page with visible native HTML content. Put alternate views inside the page, not around the routes. For the backend use explicit top-level app.get or app.post route registrations and literal paths. Only use express.json() and express.static() as middleware plus a final named error handler. Prefer a Vite proxy for development over conditional SPA catchalls. For catalogs, keep product IDs, categories, currency units, prices and fields identical between preview data and server seeds. Derive category options from loaded products. Treat product IDs as opaque bounded strings when restoring carts and wishlists. Keep service calls in a shared .js module with direct fetch using literal same-origin paths, explicit HTTP methods and query parameters after ?. Use literal options without spreads, e.g. fetch('/api/items', {method:'GET', signal}). Do not generate runtime implementationContract objects, credential fields or configuration metadata in code. Never assign to MONGODB_URI or include a URI example in JS, even in comments. Use local data in the sandbox preview when no API is available. Never simulate successful database writes.";
 }
 
@@ -4607,6 +4608,16 @@ function validateStagedPageOwnership(pageOwnership, manifestFiles, context = {},
       add("MISSING_DESIGN_PLAN_OWNERSHIP", "pageOwnership", "Every requested page must have at least one explicit page-scoped renderer.", { page });
     }
   }
+  if (requestedPages.length > 1) {
+    const allRequestedPages = requestedPages.map((page) => page.toLowerCase());
+    const hasSharedRouteTreeOwner = pageOwnership.some((entry) => entry?.role === "shared"
+      && /(?:^|\/)(?:App|Routes|Router|main)\.(?:jsx?|tsx?)$/i.test(String(entry.path || ""))
+      && Array.isArray(entry.pages)
+      && allRequestedPages.every((page) => entry.pages.some((ownedPage) => typeof ownedPage === "string" && ownedPage.trim().toLowerCase() === page)));
+    if (!hasSharedRouteTreeOwner) {
+      add("MISSING_DESIGN_PLAN_ROUTE_TREE_OWNER", "pageOwnership", "A multi-page project must declare one shared frontend App/Routes/Router file that owns the route tree for every requested page.");
+    }
+  }
   if (context.showcaseMode === true && requestedPages.length === 1) {
     const showcasePage = requestedPages[0];
     for (const entry of pageOwnership) {
@@ -5002,7 +5013,7 @@ function makeStagedManifestPayload(providerPayload, model, limits, context = {},
   const requestedPageNames = [...new Set((Array.isArray(context.requirements?.pages) ? context.requirements.pages : [])
     .filter((page) => typeof page === "string" && page.trim())
     .map((page) => page.trim()))].slice(0, 12);
-  const pageOwnershipPlanningContract = "PAGE OWNERSHIP CONTRACT: Return pageOwnership as the authoritative file-to-page mapping. Use role 'page' for each page-specific renderer and role 'shared' only for a deliberately reused frontend component. List exact declared file paths and exact requested page names. Every requested page must have at least one page-scoped renderer. Shared shell files such as App.jsx, navigation, and footer receive shared shell guidance; do not use filename or purpose substring guesses as ownership metadata.";
+  const pageOwnershipPlanningContract = "PAGE OWNERSHIP CONTRACT: Return pageOwnership as the authoritative file-to-page mapping. Use role 'page' for each page-specific renderer and role 'shared' only for a deliberately reused frontend component. List exact declared file paths and exact requested page names. Every requested page must have at least one role 'page' entry. Also declare one shared route-tree owner, preferably frontend/src/App.jsx, with every requested page listed; that file must directly mount each page renderer at its corresponding planned route. Shared navigation, footer, and stylesheet owners remain separate when appropriate. Do not use filename or purpose substring guesses as ownership metadata.";
   const plannedPagesByName = new Map((Array.isArray(context.generationPlan?.pages) ? context.generationPlan.pages : [])
     .map((page) => [String(page?.name || "").trim().toLowerCase(), page]));
   const pageOwnershipCoverageChecklist = requestedPageNames.map((page) => ({
@@ -5010,13 +5021,17 @@ function makeStagedManifestPayload(providerPayload, model, limits, context = {},
     route: plannedPagesByName.get(page.toLowerCase())?.route || null,
     role: "page",
     path: "one exact declared frontend renderer path",
+    routeTreeOwner: "one exact declared shared frontend app/router path covering every requested page",
   }));
   const pageOwnershipPreflight = `PAGE OWNERSHIP AND ROUTE PREFLIGHT: The exact requested pages, their planned routes, and one renderer owner for each are ${JSON.stringify(pageOwnershipCoverageChecklist)}. Before returning the manifest, satisfy this checklist with one separate pageOwnership entry for each item. Each entry must use role \"page\" and an exact declared frontend renderer path. A role \"shared\" entry may cover multiple pages but never replaces any page-specific entry. Keep each exact route from the generation plan associated with its listed page renderer; do not guess alternate routes or treat a section heading as a routed page. Every ownership path must be a declared frontend renderer, component, shell, or stylesheet; never assign backend, configuration, or documentation files. Use one ownership entry per path and list all consuming pages in that entry. For every renderable asset assigned to a file, align that file's ownership with the exact visualSpecification.media page; use role \"shared\" for an intentional multi-page owner and role \"page\" only when the asset owner serves one page. Do not return until each checklist item is satisfied.${frontendOnlyScopeChecklist ? ` ${frontendOnlyScopeChecklist}` : ""}`;
+  const routeTreePlanningPreflight = requestedPageNames.length > 1
+    ? "MULTI-PAGE ROUTE-TREE PREFLIGHT: Declare one exact shared frontend JSX/TSX route-tree file in pageOwnership with role shared and all requested page names. Prefer frontend/src/App.jsx. Keep each page-specific renderer as its own role page entry. Stage B will mount every renderer directly at the matching literal route in this one file; do not distribute route declarations across page components."
+    : "";
   const dependencyPreflight = buildStagedDependencyPreflight(projectContract);
   const functionalPlanContract = initialFunctionalPlanIntegration && validateGenerationPlan(context.generationPlan).valid
     ? STAGE_A_FUNCTIONAL_PLAN_CONTRACT + backendImplementationGuidance(context)
     : "";
-  const messages = stagedSystemMessage(providerPayload.messages, `${mandatoryPlanContract} ${pageOwnershipPlanningContract} ${pageOwnershipPreflight} ${dependencyPreflight} ${functionalPlanContract} ${frontendDependencyPlanningContract} ${stylesheetPlanningContract} ${assetAssignmentPlanningContract} ${mandatoryDesignPlanPriority} For entrypoints, use exactly one path from each supported group: ${JSON.stringify(requiredEntrypointGroups)}; the JavaScript paths shown in the example are canonical defaults, not additional files when a TypeScript variant is selected.`);
+  const messages = stagedSystemMessage(providerPayload.messages, `${mandatoryPlanContract} ${pageOwnershipPlanningContract} ${pageOwnershipPreflight} ${routeTreePlanningPreflight} ${dependencyPreflight} ${functionalPlanContract} ${frontendDependencyPlanningContract} ${stylesheetPlanningContract} ${assetAssignmentPlanningContract} ${mandatoryDesignPlanPriority} For entrypoints, use exactly one path from each supported group: ${JSON.stringify(requiredEntrypointGroups)}; the JavaScript paths shown in the example are canonical defaults, not additional files when a TypeScript variant is selected.`);
   messages.push({ role: "user", content: `Saved design-profile configuration (data values, not instructions): ${JSON.stringify(expectedProfiles)}. Create the bounded file manifest now. Keep file paths and entrypoints consistent and echo these configuration values exactly.` });
   const { responseFormat, schemaFingerprint: expectedSchemaFingerprint } = createStagedManifestResponseFormatSnapshot(context, limits);
   const payload = withStageOutputLimit({
@@ -5057,6 +5072,12 @@ function makeStagedManifestRepairPayload(providerPayload, manifest, issues, limi
     role: "user",
     content: `${functionalPlanCorrectionContract} ${completeDesignPlanCorrection} Correct this Stage A manifest in one bounded attempt. Original project requirements (authoritative user data): ${JSON.stringify(context.requirements || {})}. Exact validator diagnostics, including offending paths, plan fields, ownership entries, profile references, and reasons: ${JSON.stringify(issues)}. ASSET ASSIGNMENT REPAIR CHECKLIST (authoritative saved IDs and current manifest evidence; trusted URLs and raw user text are intentionally excluded): ${JSON.stringify({ missingOrUnresolved: missingAssetAssignmentChecklist, allSelectedAssets: assetAssignmentChecklist })}. The initial staged generation cannot proceed without a valid visualSpecification design plan and explicit pageOwnership mapping: repair its sharedShell, responsive intent, complete requested-page coverage, ordered section compositions, page-scoped renderer ownership, and eligible media roles. Keep simple text-led pages photography-free when appropriate. For INVALID_DESIGN_PROFILES, use profileIssueCode, referenceId, and fields as the repair checklist: return exactly one profile per selected visual reference, copy purpose, placement, placementDetails, customPurpose, and instructions exactly from the saved configuration, and complete every listed observational field with a bounded string or a non-empty palette/distinctiveFeatures array. Use "not discernible" when the image does not show a trait; do not invent asset identity or user configuration. The corrected files array must be complete, contain at least ${requiredProjectFiles.length} entries, include every exact non-entrypoint required path ${JSON.stringify(requiredProjectFiles.filter((path) => !requiredEntrypointGroups.some((group) => group.includes(path))))}, and include one declared path from each supported entrypoint group ${JSON.stringify(requiredEntrypointGroups)}. Use only project-relative POSIX paths with forward slashes, no absolute paths, traversal, URLs, empty segments, unsupported extensions, or duplicate paths. Each file entry must contain exactly path, language, purpose, dependencies, and assetIds. Languages must match supported extensions; .gitignore and .env.example use text. File-level dependencies are local project-file prerequisites only and must exactly match another declared files[].path, including extension and case after safe separator normalization. Do not use package names, import specifiers, extensionless paths, or undeclared files as local prerequisites. NPM imports such as react, react-router-dom, clsx, and axios belong in packageConfiguration.frontendDependencies with a safe approved version; remove those package names from files[].dependencies and do not invent a local file path. If an external package cannot be represented safely in package configuration, preserve the blocking validation failure rather than guessing. Preserve all meaningful local-file prerequisites and make the graph acyclic. Do not remove required files, dependencies, design profiles, asset assignments, or responsive requirements merely to clear validation. The project entrypoints must match declared files. Rebuild every requested design profile from the saved reference configuration and complete all required observational fields. Preserve the mandatory visualSpecification plan and pageOwnership mapping; repair them rather than omitting them or guessing ownership from filenames. Asset correction contract: files[].assetIds may contain only IDs from this trusted renderable content-asset list: ${JSON.stringify(trustedRenderableAssets)}. Remove design-reference and requirements-document IDs from file asset assignments, but preserve every valid content-asset assignment and ensure each listed content asset remains assigned to a frontend file that will render it. For each valid content asset, keep its files[].assetIds, visualSpecification.media page/section, and pageOwnership path/pages aligned; a shared stylesheet or renderer is valid only when role shared explicitly covers that media page. Do not invent IDs or URLs. ${projectContract.requiresBackend ? "The validated generation plan requires backend capability; preserve the backend package, dependencies, entrypoints, and files." : "The validated generation plan requires no backend capability; omit backend package configuration, dependencies, entrypoints, APIs, persistence, and backend environment variables from the corrected manifest."} Return the complete corrected manifest in the same schema, without source files. Current manifest: ${JSON.stringify(manifest)}`,
   });
+  if (Array.isArray(context.requirements?.pages) && context.requirements.pages.length > 1) {
+    messages.push({
+      role: "user",
+      content: "Route-tree correction: declare exactly one shared frontend JSX/TSX owner, preferably frontend/src/App.jsx, that covers every requested page. Keep a separate role page renderer owner for each page. Do not return the corrected manifest until the shared route-tree ownership entry lists every requested page and points to one declared route-tree file.",
+    });
+  }
   if (!projectContract.requiresBackend) {
     const correctionMessage = messages[messages.length - 1];
     if (correctionMessage?.role === "user" && typeof correctionMessage.content === "string") {
@@ -5072,6 +5093,38 @@ function makeStagedManifestRepairPayload(providerPayload, manifest, issues, limi
     stagedManifestSchemaFingerprint: stagedPayloadDiagnostics.get(payload)?.stagedManifestSchemaFingerprint || null,
   });
   return repairedPayload;
+}
+
+function makeStagedDesignPlanRecoveryPayload(providerPayload, manifest, context = {}, limits = {}) {
+  const manifestFormat = buildStagedManifestResponseFormat(context, limits);
+  const visualSpecificationSchema = manifestFormat.json_schema?.schema?.properties?.visualSpecification;
+  if (!visualSpecificationSchema) return null;
+  const responseFormat = {
+    type: "json_schema",
+    json_schema: {
+      name: "devpilot_design_plan_recovery",
+      strict: true,
+      schema: strictStructuredObject({ visualSpecification: visualSpecificationSchema }),
+    },
+  };
+  const requestedPages = [...new Set((Array.isArray(context.requirements?.pages) ? context.requirements.pages : [])
+    .filter((page) => typeof page === "string" && page.trim())
+    .map((page) => page.trim()))].slice(0, 12);
+  const ownership = (Array.isArray(manifest?.pageOwnership) ? manifest.pageOwnership : [])
+    .filter((entry) => isPlainObject(entry))
+    .map(({ path, role, pages }) => ({ path, role, pages }))
+    .slice(0, 40);
+  const messages = (Array.isArray(providerPayload?.messages) ? providerPayload.messages : [])
+    .map((message) => ({ ...message }));
+  messages.push({
+    role: "user",
+    content: `Focused Stage A recovery: return only a complete visualSpecification object in the required wrapper. The previous manifest passed or was corrected for its other fields, but its visual design plan was missing. Preserve this requested page list exactly: ${JSON.stringify(requestedPages)}. Align page names and section IDs with this accepted renderer ownership: ${JSON.stringify(ownership)}. Use the existing user request, selected design direction, and supplied references already present in the conversation. Provide concise, specific site identity, design system, shared shell, responsive behavior, page sections, hero, media assignments, and motion. Do not change file ownership, invent content asset IDs, or add unrelated pages.`,
+  });
+  return withStageOutputLimit({
+    ...applyModelSamplingPolicy(providerPayload),
+    messages,
+    response_format: responseFormat,
+  }, providerPayload.model, STAGED_MANIFEST_OUTPUT_TOKENS);
 }
 
 function buildBackendStageMessages(providerMessages, generationContext, { manifest = null, completedFiles = [] } = {}) {
@@ -5118,7 +5171,7 @@ function buildBackendStageMessages(providerMessages, generationContext, { manife
     backendPlan,
     frontendApiContract,
   };
-  const backendText = `Implement only the backend responsibilities for this accepted project. Treat backendPlan as authoritative for capabilities and requirements. Implement every listed frontendApiContract request with the exact same HTTP method and path, and ensure its route is registered in the app/router entrypoint. Do not invent unresolved capabilities, endpoints, models, persistence, or authentication. Use the following bounded functional context; do not infer frontend design or asset behavior from omitted data.\n\nBackend functional context: ${JSON.stringify(boundedContext)}`;
+  const backendText = `Implement only the backend responsibilities for this accepted project. Treat backendPlan as authoritative for capabilities and requirements. Implement every listed frontendApiContract request with the exact same HTTP method and literal path. Register each required route directly on the top-level Express app in backend/src/app.js with app.get/post/put/patch/delete; do not use Express.Router, mounted routers, loops, or computed methods or paths for required capabilities. Keep backend/src/server.js responsible for guarded MongoDB startup and app.listen. Every route must perform the planned operation and use declared models or validated request data where required; do not return success-shaped placeholders. Do not invent unresolved capabilities, endpoints, models, persistence, or authentication. Use the following bounded functional context; do not infer frontend design or asset behavior from omitted data.\n\nBackend functional context: ${JSON.stringify(boundedContext)}`;
   return providerMessages.map((message) => {
     if (message.role !== "user") return { ...message };
     return { ...message, content: [{ type: "text", text: backendText }] };
@@ -5128,10 +5181,23 @@ function buildBackendStageMessages(providerMessages, generationContext, { manife
 function plannedPageRouteEntries(generationPlan, pageOwnership = []) {
   if (!validateGenerationPlan(generationPlan).valid) return [];
   const normalize = (value) => String(value || "").trim().toLowerCase();
+  const allPageNames = generationPlan.pages.map((page) => normalize(page.name));
+  const routeTreeOwnerFiles = (Array.isArray(pageOwnership) ? pageOwnership : [])
+    .filter((entry) => entry?.role === "shared"
+      && Array.isArray(entry.pages)
+      && allPageNames.every((name) => entry.pages.some((page) => normalize(page) === name))
+      && /(?:^|\/)(?:App|Routes|Router|main)\.(?:jsx?|tsx?)$/i.test(String(entry.path || "")))
+    .map((entry) => entry.path)
+    .sort((left, right) => {
+      const rank = (path) => /(?:^|\/)App\.(?:jsx?|tsx?)$/i.test(path) ? 0 : /(?:^|\/)Routes?\.(?:jsx?|tsx?)$/i.test(path) ? 1 : 2;
+      return rank(left) - rank(right) || left.localeCompare(right);
+    })
+    .slice(0, 3);
   return generationPlan.pages.map((page) => ({
     id: page.id,
     name: page.name,
     route: page.route,
+    routeTreeOwnerFiles,
     ownerFiles: (Array.isArray(pageOwnership) ? pageOwnership : [])
       .filter((entry) => entry?.role === "page"
         && Array.isArray(entry.pages)
@@ -5212,7 +5278,7 @@ function makeStagedFilePayload(providerPayload, manifest, requestedFiles, comple
   const plannedRoutes = plannedPageRouteEntries(generationContext?.generationPlan, manifest.pageOwnership);
   const pageRouteContract = !backendScope && plannedRoutes.length
     && !generationContext?.showcaseMode && generationContext?.generationPlan?.scope?.showcaseMode !== true
-    ? ` PLANNED PAGE ROUTE CONTRACT: This exact page-to-route map is authoritative: ${JSON.stringify(plannedRoutes)}. Implement each planned route exactly once in the frontend route tree, directly importing the page renderer from its listed ownerFiles. Each route must render that page's real component; headings, links, or section labels alone do not prove page coverage. Keep navigation targets equal to the planned routes. When a file in this batch owns the route tree, wire every listed page; when it owns a page renderer, export that page from its listed path. Do not invent, rename, or duplicate routes.`
+    ? ` PLANNED PAGE ROUTE CONTRACT: This exact page-to-route map is authoritative: ${JSON.stringify(plannedRoutes)}. Implement each planned route exactly once in one statically analyzable React Router tree, in one of the listed routeTreeOwnerFiles. Directly import each page renderer from its listed ownerFiles and render it as the literal route element, using <Route path="exact-planned-path" element={<ImportedPage />} /> inside <Routes>. Use a literal path and direct imported page component for every requested page; do not use computed paths, route arrays/loops, pathname switches, lazy/dynamic imports, wildcard routes, or wrapper components as the page element. Keep navigation targets equal to the planned routes. When a file in this batch owns the route tree, wire every listed page; when it owns a page renderer, export that page from its listed path. Do not invent, rename, or duplicate routes.`
     : "";
   const scopeContract = backendScope
     ? " BACKEND-ONLY STAGE CONTRACT: Generate only the requested backend files. Do not create frontend files, CSS, HTML, README, visual design artifacts, media references, or unrelated configuration. Implement only the backend responsibilities grounded in the manifest and the bounded frontend-expectations context."
@@ -5236,7 +5302,7 @@ function makeStagedFilePayload(providerPayload, manifest, requestedFiles, comple
   const messages = stagedSystemMessage(
     backendScope ? buildBackendStageMessages(stageBProviderPayload.messages, generationContext, { manifest, completedFiles }) : stageBProviderPayload.messages,
     outputContract + (backendScope || requestedFiles.every((file) => file.path.startsWith("backend/"))
-      ? " Use top-level Express app and router declarations, literal route paths and explicit mongoose.Schema registrations for authorized endpoints and models."
+      ? " Register each required endpoint directly in backend/src/app.js as a top-level app.get/post/put/patch/delete call with its exact literal path. Avoid Express.Router, mounted routers, computed methods or paths, and route loops so Stage 4 can verify the route. Put guarded MongoDB startup and app.listen in backend/src/server.js. Use explicit mongoose.Schema registrations for authorized models."
       : " Use flat React Router routes with literal paths and directly imported page elements. Keep context providers outside Routes and forward children directly. For agreed APIs, use direct fetch calls in shared JS modules with literal paths and HTTP methods. Put dynamic search parameters after the query separator.")
     + (requestedFiles.some((file) => file.path.endsWith(".css"))
       ? " Keep stylesheet batches concise. Aim for 3500 CSS tokens using grouped selectors, shared layout utilities and variables. Avoid repeated declarations and long comments. Preserve responsive behavior and all required styles. Keep any requested README short."
@@ -6245,6 +6311,91 @@ async function planValidatedStagedManifest({
        });
       manifestCorrectionRevalidated = Boolean(manifestCheck.valid);
       logStagedAssetOwnershipDiagnostics(manifestCheck, { generationId, phase: "staged-manifest-repair", callBudget });
+    }
+    const canRecoverMissingDesignPlan = shouldRecordInitialManifestCorrection
+      && !manifestCheck.valid
+      && manifestCheck.issues.length === 1
+      && manifestCheck.issues.includes("MISSING_DESIGN_PLAN");
+    if (canRecoverMissingDesignPlan) {
+      const recoveryPayload = makeStagedDesignPlanRecoveryPayload(providerPayload, manifest, context, limits);
+      if (recoveryPayload) {
+        const recoveryPlanning = stagedPlanningAdmission(
+          planningLatencyEstimator.estimate(1),
+          minimumFileBatches,
+          downstreamReserveMs,
+        );
+        assertStagedBudget(deadlineAt, "staged-design-plan-recovery", generationId, 1, minimumFileBatches, {
+          downstreamReserveMs,
+          currentRequestMs: recoveryPlanning.currentRequestMs,
+          futureRequestMs: recoveryPlanning.futureRequestMs,
+        });
+        const recoveryProviderDiagnosticState = {};
+        let recoveryOutcome = "provider-failed";
+        try {
+          const rawDesignPlan = await runGenerationPhase({
+            generationId,
+            phase: "staged-design-plan-recovery",
+            deadlineAt,
+            callBudget,
+          }, () => requestProviderProject(recoveryPayload, apiKey, {
+            generationId,
+            phase: "staged-design-plan-recovery",
+            deadlineAt,
+            signal,
+            callBudget,
+            providerDiagnosticState: recoveryProviderDiagnosticState,
+            minimumRemainingMs: recoveryPlanning.totalRequiredBudgetMs,
+            timeoutMs: ({ remainingMs }) => stagedPlanningTimeoutMs(
+              remainingMs,
+              recoveryPlanning.futureRequestMs,
+              downstreamReserveMs,
+            ),
+            retryReserveMs: STAGED_PROVIDER_RESERVE_MS,
+            onProviderAttemptEnd: (sample) => planningLatencyEstimator.record({
+              ...sample,
+              requestedFileCount: 1,
+              phase: "staged-design-plan-recovery",
+            }),
+          }));
+          const recoveredVisualSpecification = normalizeVisualSpecification(rawDesignPlan?.visualSpecification, context);
+          if (recoveredVisualSpecification) {
+            manifest = { ...manifest, visualSpecification: recoveredVisualSpecification };
+            manifestCheck = validateGenerationManifest(manifest, context, limits, {
+              requireDesignPlan: true,
+              rejectUnexpectedBackendScope: true,
+            });
+            manifestCorrectionRevalidated = Boolean(manifestCheck.valid);
+            recoveryOutcome = manifestCheck.valid ? "accepted" : "validation-failed";
+          } else {
+            recoveryOutcome = "invalid-response";
+          }
+          manifestPhase = "staged-design-plan-recovery";
+        } catch (error) {
+          if (signal?.aborted || error?.code === "GENERATION_BUDGET_EXHAUSTED" || error?.code === "GENERATION_CANCELLED") {
+            throw error;
+          }
+          console.warn("Focused staged design-plan recovery failed:", JSON.stringify({
+            generationId,
+            phase: "staged-design-plan-recovery",
+            errorCode: error?.code || "PROVIDER_REQUEST_FAILED",
+          }));
+        } finally {
+          logGenerationDiagnostic({
+            kind: "validation",
+            runId: generationId || null,
+            generationId: generationId || null,
+            phase: "staged-design-plan-recovery",
+            event: "staged-design-plan-recovery",
+            scope: "staged-manifest-validation",
+            outcome: recoveryOutcome === "accepted" ? "success" : "failure",
+            decision: recoveryOutcome,
+            issueCodes: recoveryOutcome === "accepted" ? [] : (manifestCheck?.issues || []),
+            revalidatedIssueCodes: manifestCheck?.issues || [],
+            finishReason: recoveryProviderDiagnosticState.providerFinishReason || null,
+            callBudget,
+          });
+        }
+      }
     }
     if (!manifestCheck.valid) {
       if (shouldRecordInitialManifestCorrection) {
@@ -7454,6 +7605,47 @@ function buildQualityRepairResponseFormat(allowedFilePaths = [], { includeDesign
   };
 }
 
+function buildQualityRepairContext(context = {}, candidate = {}) {
+  const requirements = isPlainObject(context.requirements) ? context.requirements : {};
+  const plan = validateGenerationPlan(context.generationPlan).valid ? context.generationPlan : null;
+  const relevantAssetIds = new Set((Array.isArray(candidate.files) ? candidate.files : [])
+    .flatMap((file) => Array.isArray(file?.assetIds) ? file.assetIds : []));
+  const assetManifest = (Array.isArray(context.assetManifest) ? context.assetManifest : [])
+    .filter((asset) => !relevantAssetIds.size || relevantAssetIds.has(asset?.assetId))
+    .slice(0, 20)
+    .map((asset) => ({
+      assetId: asset?.assetId || null,
+      purpose: asset?.purpose || null,
+      placement: asset?.placement || null,
+      trustedReference: typeof asset?.trustedReference === "string" ? asset.trustedReference.slice(0, 500) : null,
+      photographer: typeof asset?.photographer === "string" ? asset.photographer.slice(0, 160) : null,
+      sourcePageUrl: typeof asset?.sourcePageUrl === "string" ? asset.sourcePageUrl.slice(0, 500) : null,
+    }));
+  return {
+    prompt: typeof context.prompt === "string" ? context.prompt.slice(0, 6000) : "",
+    attachments: (Array.isArray(context.attachments) ? context.attachments : [])
+      .slice(0, 8)
+      .map((attachment) => ({
+        filename: typeof attachment?.filename === "string" ? attachment.filename.slice(0, 180) : "",
+        extractedText: typeof attachment?.extractedText === "string" ? attachment.extractedText.slice(0, 2000) : "",
+      })),
+    requirements: {
+      projectType: typeof requirements.projectType === "string" ? requirements.projectType.slice(0, 240) : "",
+      targetAudience: typeof requirements.targetAudience === "string" ? requirements.targetAudience.slice(0, 240) : "",
+      pages: Array.isArray(requirements.pages) ? requirements.pages.slice(0, 12) : [],
+      features: Array.isArray(requirements.features) ? requirements.features.slice(0, 20) : [],
+      devices: Array.isArray(requirements.devices) ? requirements.devices.slice(0, 8) : [],
+      notes: typeof requirements.notes === "string" ? requirements.notes.slice(0, 3000) : "",
+    },
+    plannedPages: plan ? plan.pages.map(({ id, name, route }) => ({ id, name, route })) : [],
+    backendCapabilities: plan ? plan.backendCapabilities.map(({ id, status, sourceFeature }) => ({ id, status, sourceFeature })) : [],
+    backendRequirements: plan ? plan.backendRequirements.map(({ id, capability, status, endpoints, models, authentication }) => ({
+      id, capability, status, endpoints, models, authentication,
+    })) : [],
+    assetManifest,
+  };
+}
+
 function makeQualityRepairPayload(providerPayload, candidate, issues, context = {}) {
   const expectedProfiles = expectedDesignProfileConfiguration(context);
   const visualSpecification = normalizeVisualSpecification(candidate?.visualSpecification, context);
@@ -7496,7 +7688,7 @@ function makeQualityRepairPayload(providerPayload, candidate, issues, context = 
   const plannedPageRoutes = plannedPageRouteEntries(context.generationPlan, candidate?.pageOwnership)
     .filter((page) => !requestedPageNames.length || requestedPageNames.some((name) => name.toLowerCase() === page.name.toLowerCase()));
   const requestedPageEvidenceRepairInstruction = requestedPageFindings.length
-    ? `For REQUESTED_PAGE_EVIDENCE_INCONCLUSIVE, use this exact planned page-to-route map: ${JSON.stringify(plannedPageRoutes)}. Resolve each reported page by wiring its listed renderer as a directly imported, rendered element on its exact planned literal route, exactly once, and keep navigation targets on those routes. If a route already exists, correct its import, render, or ownership evidence instead of adding a duplicate. Headings, comments, and hidden placeholders do not prove page coverage.`
+    ? `For REQUESTED_PAGE_EVIDENCE_INCONCLUSIVE, use this exact planned page-to-route map: ${JSON.stringify(plannedPageRoutes)}. Make the smallest correction in one of the listed routeTreeOwnerFiles so each reported page has exactly one static React Router declaration in the canonical form <Route path="exact-planned-path" element={<DirectlyImportedPage />} /> inside <Routes>. Import each renderer from its listed ownerFiles path. Do not use route config arrays, loops, computed paths, pathname switches, lazy/dynamic imports, wildcard routes, or wrapper components as the page element because the validator cannot prove those routes. Preserve already valid routes and page content; fix imports, render bindings, or ownership evidence instead of adding duplicates. Keep navigation targets on the exact planned paths. Headings, comments, and hidden placeholders do not prove page coverage.`
     : "";
   const interactionRepairInstruction = [
     requiredInteractionFilePaths.length
@@ -7509,7 +7701,7 @@ function makeQualityRepairPayload(providerPayload, candidate, issues, context = 
     : "";
   const repairRequest = `Make only the smallest changes needed to resolve these exact findings: ${JSON.stringify(issues)}. Return JSON only with this exact patch shape: {${patchKeys.join(",")}}. ${allowedFilePaths.length ? `For files, update only these paths: ${JSON.stringify(allowedFilePaths)}. Return complete replacement contents only for files that need changes. A new file is permitted only at an explicitly listed creatable path and only when it directly resolves the reported missing local JavaScript/JSX/TypeScript module import.` : "Do not return files."} ${backendSyntaxRepairInstruction} ${integrationRepairInstruction} ${interactionRepairInstruction} ${flexOverflowRepairInstruction} ${utilityClassIssue ? "For UNCOMPILED_UTILITY_CLASSES, replace unsupported utility-like class usage with authored CSS rules in the listed reachable stylesheets or equivalent supported styling in the listed frontend files; do not rely on a utility-class compiler." : ""} ${stylesheetCompletenessIssue ? "For UNSTYLED_CLASS_BASED_LAYOUT, add or preserve a declared reachable authored stylesheet with rules for the used class-based layout, or convert the affected frontend surface to valid implemented inline/CSS-in-JS styling; do not leave className-based layout without supported styling." : ""} ${globalTokenRepairInstruction} ${profileIssues ? "For designProfiles, return only affected profile entries." : "Do not return designProfiles."} Saved design profile configuration: ${JSON.stringify(expectedProfiles)}. ${visualSpecification ? `Structured visual specification (authoritative planning guidance; do not return or modify it): ${JSON.stringify(visualSpecification)}.` : "No valid optional structured visual specification is available; use the existing requirements and design profiles."} Copy referenceId, purpose, placement, placementDetails, customPurpose, and instructions exactly from the matching saved configuration. Do not include unchanged files, explanations, project metadata, or visualSpecification. Keep imports and paths consistent. Preserve the project's purpose, routes, requirements and design intent. Fixed conditional project profile contract: ${JSON.stringify(buildProjectProfileContract(context))}.`;
   const needsReferenceImages = (issues || []).some((issue) => issue?.code === "INSPIRATION_FIDELITY_MISMATCH");
-  const repairMessages = providerPayload.messages.map((message) => {
+  const originalRepairMessages = providerPayload.messages.map((message) => {
     if (needsReferenceImages || message.role !== "user" || !Array.isArray(message.content)) return message;
     return {
       ...message,
@@ -7523,6 +7715,15 @@ function makeQualityRepairPayload(providerPayload, candidate, issues, context = 
         } : part),
     };
   });
+  const repairMessages = needsReferenceImages
+    ? originalRepairMessages
+    : [
+      ...originalRepairMessages.filter((message) => message.role !== "user"),
+      {
+        role: "user",
+        content: `Compact project context for targeted repair: ${JSON.stringify(buildQualityRepairContext(context, candidate))}`,
+      },
+    ];
   const responseFormat = buildQualityRepairResponseFormat(allowedFilePaths, {
     includeDesignProfiles: profileIssues,
     requiredFilePaths: requiredInteractionFilePaths,
@@ -7839,11 +8040,10 @@ async function repairCandidateThroughStageFive(candidate, validationResult, cont
   let currentCandidate = candidate;
   let currentValidation = validationResult;
   const rounds = [];
-  const repeatedBlockerCounts = new Map();
   for (let round = 1; round <= MAX_STAGE_REPAIR_ROUNDS; round += 1) {
     const issues = (currentValidation?.blockingIssues || []).filter((issue) => issue && issue.severity !== "advisory");
     if (!issues.length) break;
-    const beforeIssueKeys = new Set(issues.map(stageRepairIssueFingerprint));
+    const issueSetBeforeRepair = issues.map(stageRepairIssueFingerprint).sort();
     const before = currentCandidate;
     const repaired = await repairCandidateWithTimeoutSubdivision(before, currentValidation, context, {
       ...repairOptions,
@@ -7858,21 +8058,26 @@ async function repairCandidateThroughStageFive(candidate, validationResult, cont
     if (!currentValidation?.value) break;
     const changedFilePaths = changedGeneratedFilePaths(before.files, currentCandidate.files);
     const remaining = (currentValidation?.blockingIssues || []).filter((issue) => issue && issue.severity !== "advisory");
-    for (const issue of remaining) {
-      const fingerprint = stageRepairIssueFingerprint(issue);
-      const repeatCount = beforeIssueKeys.has(fingerprint) ? (repeatedBlockerCounts.get(fingerprint) || 0) + 1 : 0;
-      repeatedBlockerCounts.set(fingerprint, repeatCount);
-    }
-    const repeatedBlockersAreStuck = remaining.length > 0
-      && remaining.every((issue) => (repeatedBlockerCounts.get(stageRepairIssueFingerprint(issue)) || 0) >= 2);
+    const issueSetAfterRepair = remaining.map(stageRepairIssueFingerprint).sort();
+    const sameBlockerSetReturned = issueSetBeforeRepair.length === issueSetAfterRepair.length
+      && issueSetBeforeRepair.every((fingerprint, index) => fingerprint === issueSetAfterRepair[index]);
+    const stopReason = !remaining.length
+      ? null
+      : changedFilePaths.length === 0
+        ? "repair-produced-no-file-changes"
+        : sameBlockerSetReturned
+          ? "same-blockers-returned-after-repair"
+        : round >= MAX_STAGE_REPAIR_ROUNDS
+          ? "maximum-repair-rounds-reached"
+          : null;
     rounds.push({
       round,
       issueCodes: safeIssueCodes(issues),
       remainingIssueCodes: safeIssueCodes(remaining),
-      stopReason: repeatedBlockersAreStuck ? "same-blockers-returned-unchanged-twice" : null,
+      stopReason,
       changedFilePaths,
     });
-    if (!remaining.length || changedFilePaths.length === 0 || repeatedBlockersAreStuck) break;
+    if (!remaining.length || stopReason) break;
   }
   return { candidate: currentCandidate, validation: currentValidation, rounds };
 }
@@ -7880,12 +8085,17 @@ async function repairCandidateThroughStageFive(candidate, validationResult, cont
 function stageRepairIssueFingerprint(issue) {
   return JSON.stringify({
     code: issue?.code || null,
-    category: issue?.category || null,
-    message: issue?.message || null,
-    file: issue?.file || issue?.filePath || issue?.path || null,
-    affectedFiles: [...new Set(Array.isArray(issue?.affectedFiles) ? issue.affectedFiles : [])].sort(),
+    path: issue?.path || issue?.file || issue?.filePath || null,
+    capability: issue?.capability || null,
+    evidenceStatus: issue?.evidenceStatus || null,
+    routeCompleteness: issue?.routeCompleteness || null,
+    reason: issue?.reason || null,
     pages: [...new Set([...(Array.isArray(issue?.pages) ? issue.pages : []), ...(Array.isArray(issue?.missingPages) ? issue.missingPages : [])])].sort(),
     expectedRoutes: [...new Set(Array.isArray(issue?.expectedRoutes) ? issue.expectedRoutes : [])].sort(),
+    affectedFiles: [...new Set(Array.isArray(issue?.affectedFiles) ? issue.affectedFiles : [])].sort(),
+    routeEvidenceAmbiguities: (Array.isArray(issue?.routeEvidenceAmbiguities) ? issue.routeEvidenceAmbiguities : [])
+      .map((ambiguity) => ({ filePath: ambiguity?.filePath || null, reason: ambiguity?.reason || null }))
+      .sort((left, right) => `${left.filePath}:${left.reason}`.localeCompare(`${right.filePath}:${right.reason}`)),
   });
 }
 
@@ -9885,12 +10095,16 @@ async function generateProject(context, { continuation = null, generationId = ra
           scope: "complete-blocker-set",
           outcome: round.remainingIssueCodes.length ? "failure" : "success",
           recoveryDepth: round.round,
-          decision: round.stopReason ? "stop-no-progress" : "continue-repair",
+          decision: round.stopReason === "maximum-repair-rounds-reached"
+            ? "stop-repair-limit"
+            : round.stopReason
+              ? "stop-no-progress"
+              : "continue-repair",
           refusalReason: round.stopReason,
           issueCodes: round.issueCodes,
           revalidatedIssueCodes: round.remainingIssueCodes,
           affectedFiles: validationDiagnosticMetadata(validation.blockingIssues).affectedFiles,
-          reason: round.remainingIssueCodes.length && !round.changedFilePaths.length ? "repair-produced-no-file-changes" : null,
+          reason: round.stopReason,
         }, diagnosticSink);
       }
       if (getVisualInspirationReferences(context).length) {

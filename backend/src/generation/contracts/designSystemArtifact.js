@@ -3,7 +3,7 @@ const MAX_PAGES = 12;
 const MAX_SECTIONS_PER_PAGE = 12;
 const MAX_MEDIA_SLOTS = 24;
 const MAX_STRING_LENGTH = 420;
-const MAX_ARTIFACT_BYTES = 12288;
+const MAX_ARTIFACT_BYTES = 50 * 1024;
 
 const SITE_IDENTITY_KEYS = ["category", "audience", "visualDirection", "designCharacter"];
 const DESIGN_SYSTEM_KEYS = ["colors", "typography", "spacing", "layout", "componentPatterns", "visualMotifs"];

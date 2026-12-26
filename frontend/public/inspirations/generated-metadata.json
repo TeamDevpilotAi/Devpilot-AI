@@ -1,0 +1,303 @@
+{
+  "Agency Inspiration-1": {
+    "title": "Creative Agency",
+    "category": "Agency",
+    "type": "Website",
+    "style": "Creative",
+    "tags": [
+      "agency"
+    ],
+    "classifiedFrom": "Slice 2.png",
+    "assetFingerprint": "ae8b6a45e372aad1",
+    "classificationVersion": 3,
+    "generated": true,
+    "source": "heuristic"
+  },
+  "Agency Inspiration-2": {
+    "title": "Creative Agency",
+    "category": "Agency",
+    "type": "Website",
+    "style": "Creative",
+    "tags": [
+      "agency"
+    ],
+    "classifiedFrom": "Slice 3.png",
+    "assetFingerprint": "b029c7a3697c5e06",
+    "classificationVersion": 3,
+    "generated": true,
+    "source": "heuristic"
+  },
+  "Fitness Inspiration-1": {
+    "title": "Fitness Website",
+    "category": "Fitness",
+    "type": "Website",
+    "style": "Clean",
+    "tags": [
+      "fitness",
+      "trainer",
+      "nutrition"
+    ],
+    "classifiedFrom": "4.png",
+    "assetFingerprint": "3b43f62e09748738",
+    "classificationVersion": 3,
+    "generated": false,
+    "source": "metadata-map"
+  },
+  "Fitness Inspiration-2": {
+    "title": "Fitness Website",
+    "category": "Fitness",
+    "type": "Website",
+    "style": "Clean",
+    "tags": [
+      "fitness",
+      "workout"
+    ],
+    "classifiedFrom": "Slice 3.png",
+    "assetFingerprint": "1d7ee86b165fba89",
+    "classificationVersion": 3,
+    "generated": true,
+    "source": "heuristic"
+  },
+  "inspirations-01": {
+    "title": "Pet Ecommerce",
+    "category": "Ecommerce",
+    "type": "Website",
+    "style": "Friendly",
+    "tags": [
+      "pets",
+      "shop",
+      "friendly"
+    ],
+    "classifiedFrom": "optimized/pet cover.jpg",
+    "assetFingerprint": "e6ed7a5a514ad6b4",
+    "classificationVersion": 3,
+    "generated": false,
+    "source": "metadata-map"
+  },
+  "inspirations-02": {
+    "title": "AI SaaS",
+    "category": "SaaS",
+    "type": "Website",
+    "style": "Dark",
+    "tags": [
+      "ai",
+      "automation",
+      "saas"
+    ],
+    "classifiedFrom": "optimized/Cover-image.jpg",
+    "assetFingerprint": "8787136ff4d49b68",
+    "classificationVersion": 3,
+    "generated": false,
+    "source": "metadata-map"
+  },
+  "inspirations-03": {
+    "title": "Data SaaS",
+    "category": "SaaS",
+    "type": "Website",
+    "style": "Minimal",
+    "tags": [
+      "data",
+      "ai",
+      "business"
+    ],
+    "classifiedFrom": "optimized/Cover-image.jpg",
+    "assetFingerprint": "739c2376301e404c",
+    "classificationVersion": 3,
+    "generated": false,
+    "source": "metadata-map"
+  },
+  "inspirations-04": {
+    "title": "Productivity SaaS",
+    "category": "SaaS",
+    "type": "Website",
+    "style": "Bold",
+    "tags": [
+      "productivity",
+      "dashboard",
+      "tasks"
+    ],
+    "classifiedFrom": "optimized/Cover-image.jpg",
+    "assetFingerprint": "ea9cb7df5ef60638",
+    "classificationVersion": 3,
+    "generated": false,
+    "source": "metadata-map"
+  },
+  "inspirations-05": {
+    "title": "Finance SaaS",
+    "category": "SaaS",
+    "type": "Website",
+    "style": "Playful",
+    "tags": [
+      "finance",
+      "expenses",
+      "saas"
+    ],
+    "classifiedFrom": "optimized/cover-image.jpg",
+    "assetFingerprint": "d773078a1bcecf6c",
+    "classificationVersion": 3,
+    "generated": false,
+    "source": "metadata-map"
+  },
+  "inspirations-06": {
+    "title": "Analytics Dashboard",
+    "category": "Business",
+    "type": "Website",
+    "style": "Minimal",
+    "tags": [
+      "analytics",
+      "dashboard",
+      "business"
+    ],
+    "classifiedFrom": "optimized/Cover-image.jpg",
+    "assetFingerprint": "b6311709306b4bf9",
+    "classificationVersion": 3,
+    "generated": false,
+    "source": "metadata-map"
+  },
+  "Inspirations-07": {
+    "title": "Furniture Ecommerce",
+    "category": "Ecommerce",
+    "type": "Website",
+    "style": "Minimal",
+    "tags": [
+      "furniture",
+      "shop",
+      "home"
+    ],
+    "classifiedFrom": "optimized/Cover'.jpg",
+    "assetFingerprint": "8c35b745551ac9cd",
+    "classificationVersion": 3,
+    "generated": false,
+    "source": "metadata-map"
+  },
+  "inspirations-08": {
+    "title": "Portfolio Website",
+    "category": "Portfolio",
+    "type": "Website",
+    "style": "Creative",
+    "tags": [
+      "portfolio"
+    ],
+    "classifiedFrom": "optimized/Cover-iamge.jpg",
+    "assetFingerprint": "3dc5a71335c72935",
+    "classificationVersion": 3,
+    "generated": true,
+    "source": "heuristic"
+  },
+  "inspirations-09": {
+    "title": "UI/UX Portfolio",
+    "category": "Portfolio",
+    "type": "Website",
+    "style": "Creative",
+    "tags": [
+      "portfolio",
+      "design"
+    ],
+    "classifiedFrom": "optimized/Cover-image.jpg",
+    "assetFingerprint": "c368967eaf3b2751",
+    "classificationVersion": 3,
+    "generated": true,
+    "source": "heuristic"
+  },
+  "inspirations-10": {
+    "title": "UI/UX Portfolio",
+    "category": "Portfolio",
+    "type": "Website",
+    "style": "Creative",
+    "tags": [
+      "portfolio",
+      "design"
+    ],
+    "classifiedFrom": "optimized/Cover-image 1.jpg",
+    "assetFingerprint": "b96299779479fce5",
+    "classificationVersion": 3,
+    "generated": true,
+    "source": "heuristic"
+  },
+  "inspirations-11": {
+    "title": "UI/UX Portfolio",
+    "category": "Portfolio",
+    "type": "Website",
+    "style": "Creative",
+    "tags": [
+      "portfolio",
+      "design"
+    ],
+    "classifiedFrom": "optimized/Cover-image.jpg",
+    "assetFingerprint": "7ffd789a9b298bd0",
+    "classificationVersion": 3,
+    "generated": true,
+    "source": "heuristic"
+  },
+  "Portfoilo Inspiration-1": {
+    "title": "UI/UX Portfolio",
+    "category": "Portfolio",
+    "type": "Website",
+    "style": "Creative",
+    "tags": [
+      "portfolio",
+      "design"
+    ],
+    "classifiedFrom": "2.png",
+    "assetFingerprint": "831784045d26d719",
+    "classificationVersion": 3,
+    "generated": false,
+    "source": "metadata-map"
+  },
+  "Portfolio Inspiration-2": {
+    "title": "Portfolio Website",
+    "category": "Portfolio",
+    "type": "Website",
+    "style": "Creative",
+    "tags": [
+      "portfolio"
+    ],
+    "classifiedFrom": "2.png",
+    "assetFingerprint": "a4aa2f809c899150",
+    "classificationVersion": 3,
+    "generated": true,
+    "source": "heuristic"
+  },
+  "Travel Inspiration-1": {
+    "title": "Travel Website",
+    "category": "Travel",
+    "type": "Website",
+    "style": "Editorial",
+    "tags": [
+      "travel"
+    ],
+    "classifiedFrom": "Slice 2.png",
+    "assetFingerprint": "a22e4190592cec08",
+    "classificationVersion": 3,
+    "generated": true,
+    "source": "heuristic"
+  },
+  "Travel Inspiration-2": {
+    "title": "Travel Website",
+    "category": "Travel",
+    "type": "Website",
+    "style": "Editorial",
+    "tags": [
+      "travel"
+    ],
+    "classifiedFrom": "1.png",
+    "assetFingerprint": "fcedeab7be21d164",
+    "classificationVersion": 3,
+    "generated": true,
+    "source": "heuristic"
+  },
+  "Travel Inspiration-3": {
+    "title": "Travel Website",
+    "category": "Travel",
+    "type": "Website",
+    "style": "Editorial",
+    "tags": [
+      "travel"
+    ],
+    "classifiedFrom": "Slice 1.png",
+    "assetFingerprint": "c34519cb10013d18",
+    "classificationVersion": 3,
+    "generated": true,
+    "source": "heuristic"
+  }
+}

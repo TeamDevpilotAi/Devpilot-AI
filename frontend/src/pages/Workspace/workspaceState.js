@@ -285,15 +285,18 @@ export function getWorkspaceConversationMessages(project, messages) {
 
   const hasGeneratedOutput = getWorkspacePreviewFiles(project).length > 0
   if (hasGeneratedOutput && !hasPersistedInitialResponse) {
+    const draftFailure = typeof project?.generationError === 'string'
+      ? project.generationError.replace(/^Preview is available with unresolved validation findings\.\s*|^Preview draft is available; final checks did not complete\.\s*/i, '').trim()
+      : ''
     initialMessages.push({
       id: 'workspace-initial-response',
       role: 'assistant',
       content: project?.previewDraftFiles?.length
         ? project.generationStatus === 'generating'
           ? 'The Stage 3 draft is live in preview. Final checks and any targeted repairs are still running.'
-          : project.generationError?.includes('unresolved validation findings')
-            ? 'The preview is live with unresolved validation findings. Ask DevPilot to fix them in this project.'
-            : 'The preview draft is live, but final checks did not finish. Ask DevPilot to continue in this project.'
+          : draftFailure
+            ? `The preview is live. The final check reported: ${draftFailure} You can ask DevPilot to fix it next.`
+            : 'The preview draft is live, but final checks did not finish. You can ask DevPilot to continue in this project.'
         : buildInitialResponseMessage(project),
       status: 'completed',
       local: true,

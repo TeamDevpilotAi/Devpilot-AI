@@ -295,7 +295,7 @@ export default function WorkspacePage({ isSidebarOpen = false, onSidebarToggle }
         return
       }
       setGenerationError(error?.requestId ? `${error.message} (Reference: ${error.requestId})` : (error?.message || 'Generation failed.'))
-      setProject((current) => current ? { ...current, generationStatus: 'failed' } : current)
+      setProject((current) => current ? { ...current, generationStatus: 'failed', generationError: error?.message || 'Generation failed.' } : current)
     } finally {
       if (activeGenerationClientIdRef.current === clientRequestId) activeGenerationClientIdRef.current = ''
       setGenerationSubmitting(false)
@@ -465,11 +465,15 @@ export default function WorkspacePage({ isSidebarOpen = false, onSidebarToggle }
   const workspaceState = getWorkspaceGenerationState(project, generationSubmitting)
   const projectId = workspaceProjectId
   const hasPreviewOutput = hasWorkspacePreviewOutput(project, workspaceState)
-  const visibleGenerationError = generationError || (project?.generationStatus === 'failed' ? project.generationError : '')
+  const visibleGenerationError = getWorkspaceSourceFiles(project?.previewDraftFiles).length
+    ? ''
+    : (generationError || (project?.generationStatus === 'failed' ? project.generationError : ''))
   const previewFiles = useMemo(() => getWorkspacePreviewFiles(project), [project])
   const sourceFiles = useMemo(() => getWorkspaceSourceFiles(previewFiles), [previewFiles])
   const selectedFile = resolveWorkspaceSourceFile(sourceFiles, selectedFilePath)
   const displayMessages = useMemo(() => getWorkspaceConversationMessages(project, conversation), [project, conversation])
+  const latestMessage = displayMessages[displayMessages.length - 1]
+  const inlineFollowUpFailure = latestMessage?.role === 'user' && latestMessage?.status === 'failed' && Boolean(latestMessage?.error)
   const persistedGenerationActive = shouldReconcileWorkspaceGeneration(project)
   const activityLabel = (generationSubmitting && !stoppingGeneration && liveGenerationProgress?.message)
     || (generationSubmitting && !stoppingGeneration && batchProgress)
@@ -510,8 +514,8 @@ export default function WorkspacePage({ isSidebarOpen = false, onSidebarToggle }
             {visibleGenerationError && <p className={styles.errorText} role="alert">{visibleGenerationError}</p>}
             <Conversation messages={displayMessages} error={conversationError} user={user} activityLabel={activityLabel} completedActivity={completedActivity} onRetryMessage={retryFollowUp} />
             <form className={styles.composer} onSubmit={submitFollowUp}>
-              {followUpError && <p className={styles.errorText} role="alert">{followUpError}</p>}
-              {followUpStatus && <p className={followUpStatus.endsWith('failed') || followUpStatus === 'network-unknown' ? styles.errorText : styles.composerNote} role="status">{sendingFollowUp && liveGenerationProgress?.message ? liveGenerationProgress.message : getFollowUpStatusMessage(followUpStatus)}</p>}
+              {followUpError && !inlineFollowUpFailure && <p className={styles.errorText} role="alert">{followUpError}</p>}
+              {followUpStatus && !(inlineFollowUpFailure && (followUpStatus.endsWith('failed') || followUpStatus === 'network-unknown')) && <p className={followUpStatus.endsWith('failed') || followUpStatus === 'network-unknown' ? styles.errorText : styles.composerNote} role="status">{sendingFollowUp && liveGenerationProgress?.message ? liveGenerationProgress.message : getFollowUpStatusMessage(followUpStatus)}</p>}
               <div className={styles.composerRow}>
                 <textarea
                   className={styles.composerInput}

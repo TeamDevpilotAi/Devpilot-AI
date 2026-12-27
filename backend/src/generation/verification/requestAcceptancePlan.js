@@ -112,18 +112,21 @@ function createRequestAcceptancePlan(context = {}, followUpScope = null) {
     criteria.push({ id: "style-spacing", kind: "css-property-change", mandatory: true, propertyGroup: "spacing", properties: STYLE_PROPERTY_GROUPS.spacing, expectedValue: null, pageScope, targetFiles: components, stylesheetFiles: stylesheets });
   }
 
-  const replacement = extractLiteralReplacement(instruction);
-  if (replacement) criteria.push({ id: "literal-content", kind: "literal-replacement", mandatory: true, ...replacement, targetFiles: components.length ? components : scopePaths });
+  const replacement = extractLiteralReplacement(instruction) || followUpScope?.sourceTextReplacement;
+  if (replacement) criteria.push({
+    id: "literal-content",
+    kind: "literal-replacement",
+    mandatory: true,
+    from: replacement.from,
+    to: replacement.to,
+    targetFiles: typeof replacement.path === "string" ? [replacement.path] : components.length ? components : scopePaths,
+  });
   extractPreservedLiterals(instruction).forEach((value, index) => criteria.push({ id: `preserved-literal-${index + 1}`, kind: "literal-preserved", mandatory: true, value, targetFiles: components.length ? components : scopePaths }));
   if (preservation.some((item) => item.kind === "preserve-content") && components.length) {
     criteria.push({ id: "preserve-static-content", kind: "static-content-preserved", mandatory: true, targetFiles: components });
   }
   const route = extractStaticRoute(instruction);
   if (route) criteria.push({ id: "static-route", kind: "static-route-exists", mandatory: true, route, targetFiles: scopePaths });
-
-  if (!criteria.length && components.length === 1 && /\b(?:change|update|edit|modify)\b/i.test(instruction)) {
-    criteria.push({ id: "target-component", kind: "target-file-changed", mandatory: true, targetFiles: components });
-  }
 
   const ownershipKnown = scopePaths.length > 0;
   if (!criteria.length) {

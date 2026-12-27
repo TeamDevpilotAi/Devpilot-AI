@@ -2609,7 +2609,7 @@ function createProviderMessages(context, { includeWholeProjectPlanAuthority = fa
     ...(context.followUpInstruction ? {
       followUpEditing: {
         instruction: context.followUpInstruction,
-        requirement: "Modify the existing generated project and return the complete updated project file collection while preserving valid functionality.",
+        requirement: "Inspect the complete saved project and its plan, identify every file that must change to satisfy the request, and return the complete updated contents of those files. The server preserves all other files. Keep unrelated behavior working, and do not claim the requested outcome unless it is present in the updated source.",
       },
     } : {}),
     inspirations: (textContext.inspirations || []).map((item) => {
@@ -5795,6 +5795,47 @@ function followUpCompactFileBase(filePath) {
     .replace(/[^a-z0-9]+/g, "");
 }
 
+function normalizeFollowUpTextAnchor(value) {
+  return String(value || "")
+    .replace(/\{\s*(["'`])([\s\S]*?)\1\s*\}/g, " $2 ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function resolveFollowUpTextAnchor(instruction, existingFiles) {
+  const quotedText = [...String(instruction || "").matchAll(/"([^"]{8,500})"|'([^']{8,500})'/g)]
+    .map((match) => match[1] || match[2] || match[3])
+    .map((value) => normalizeFollowUpTextAnchor(value))
+    .filter(Boolean);
+  const anchors = [...new Set(quotedText)];
+  if (!anchors.length) return { status: "none", file: null };
+
+  const matchedFiles = new Map();
+  const matchedAnchors = [];
+  for (const anchor of anchors) {
+    const files = existingFiles.filter((file) => normalizeFollowUpTextAnchor(file.content).includes(anchor));
+    if (files.length > 1) return { status: "ambiguous", file: null };
+    if (files.length === 1) {
+      matchedFiles.set(files[0].path, files[0]);
+      matchedAnchors.push({ file: files[0], text: anchor });
+    }
+  }
+  if (matchedFiles.size !== 1) return { status: matchedFiles.size ? "ambiguous" : "none", file: null };
+  const actionStart = String(instruction || "").search(/\b(?:change|replace|update|rewrite)\b/i);
+  const expectedMatches = actionStart < 0 ? [] : [...String(instruction || "").slice(actionStart).matchAll(/\b(?:to|with)\s+(?:"([^"]{1,500})"|'([^']{1,500})')/gi)];
+  const expectedText = expectedMatches.at(-1)?.[1] || expectedMatches.at(-1)?.[2] || expectedMatches.at(-1)?.[3] || null;
+  const selected = matchedAnchors[0];
+  return {
+    status: "matched",
+    file: selected.file,
+    ...(expectedText ? { replacement: { path: selected.file.path, from: selected.text, to: expectedText.trim() } } : {}),
+  };
+}
+
 function isFollowUpHomepageFile(file) {
   const compactBase = followUpCompactFileBase(file?.path);
   const source = typeof file?.content === "string" ? file.content.toLowerCase() : "";
@@ -5970,12 +6011,19 @@ function planFollowUpScope(context = {}, limits = getStagedGenerationLimits()) {
 
   const frontendFiles = existingFiles.filter((file) => file.path.startsWith("frontend/"));
   const stylesheetFiles = frontendFiles.filter((file) => /\.css$/i.test(file.path));
+  const textAnchor = resolveFollowUpTextAnchor(instruction, existingFiles);
+  if (textAnchor.status === "ambiguous") return null;
   const namedComponents = frontendFiles.filter((file) => {
-    const base = file.path.split("/").pop()?.replace(/\.[^.]+$/, "").toLowerCase() || "";
+    const fileName = file.path.split("/").pop()?.replace(/\.[^.]+$/, "") || "";
+    const base = fileName.toLowerCase();
     const compactBase = base.replace(/[^a-z0-9]+/g, "");
+    const fileLabel = fileName.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[^a-z0-9]+/gi, " ").trim();
+    const targetQualifier = "(?:page|screen|view|component|section|style|styling|layout|spacing|typography|content|copy|text|headline|description|title|message)";
+    const explicitTarget = fileLabel && new RegExp(`\\b${escapeFollowUpToken(fileLabel)}\\s+${targetQualifier}\\b`, "i").test(instruction);
     return compactBase.length > 2
       && !FOLLOW_UP_GENERIC_FILE_BASENAMES.has(compactBase)
-      && compactInstruction.includes(compactBase);
+      && compactInstruction.includes(compactBase)
+      && explicitTarget;
   });
   const semanticComponents = resolveSemanticFollowUpComponents(instruction, frontendFiles, filesByPath);
   const isContactRequest = /\bcontact\b/.test(lower)
@@ -6049,6 +6097,11 @@ function planFollowUpScope(context = {}, limits = getStagedGenerationLimits()) {
     seeds.add(targetedComponents[0].path);
     reason = "named-component-content-change";
   }
+  if (textAnchor.status === "matched") {
+    seeds.clear();
+    seeds.add(textAnchor.file.path);
+    reason = "source-text-anchor";
+  }
   if (!reason) return null;
 
   const selected = new Set(seeds);
@@ -6078,6 +6131,7 @@ function planFollowUpScope(context = {}, limits = getStagedGenerationLimits()) {
     reason,
     manifest,
     requestedFiles,
+    ...(textAnchor.replacement ? { sourceTextReplacement: textAnchor.replacement } : {}),
     requiresStageAManifest: (context.visualReferences || []).length > 0,
   };
 }

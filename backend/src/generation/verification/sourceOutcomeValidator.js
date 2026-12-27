@@ -15,6 +15,23 @@ function countOccurrences(source, value) {
   return count;
 }
 
+function normalizeVisibleSource(source) {
+  return String(source || "")
+    .replace(/\{\s*(["'`])([\s\S]*?)\1\s*\}/g, " $2 ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\{[^{}]*\}/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function countVisiblePhrase(source, phrase) {
+  const normalizedPhrase = normalizeVisibleSource(phrase);
+  return normalizedPhrase ? countOccurrences(normalizeVisibleSource(source), normalizedPhrase) : 0;
+}
+
 function collectStaticRoutes(files) {
   const routes = new Set();
   let dynamic = false;
@@ -105,20 +122,20 @@ function validateSourceOutcomes(originalFiles, candidateFiles, plan, comparison 
       continue;
     }
     if (criterion.kind === "literal-replacement") {
-      const matches = (criterion.targetFiles || []).filter((filePath) => countOccurrences(beforeByPath.get(filePath) || "", criterion.from) > 0);
+      const matches = (criterion.targetFiles || []).filter((filePath) => countVisiblePhrase(beforeByPath.get(filePath) || "", criterion.from) > 0);
       if (!matches.length) {
         findings.push({ status: "inconclusive", code: "REQUESTED_TEXT_TARGET_NOT_FOUND", message: "The requested original text was not found in the identified target files.", mandatory: true, criterionId: criterion.id, affectedFiles: criterion.targetFiles });
         continue;
       }
-      if (matches.length > 1 || matches.some((filePath) => countOccurrences(beforeByPath.get(filePath), criterion.from) > 1)) {
+      if (matches.length > 1 || matches.some((filePath) => countVisiblePhrase(beforeByPath.get(filePath), criterion.from) > 1)) {
         findings.push({ status: "inconclusive", code: "REQUESTED_TEXT_TARGET_AMBIGUOUS", message: "The requested original text occurs more than once, so the intended occurrence cannot be proven statically.", mandatory: true, criterionId: criterion.id, affectedFiles: matches });
         continue;
       }
       const filePath = matches[0];
-      const beforeOld = countOccurrences(beforeByPath.get(filePath), criterion.from);
-      const afterOld = countOccurrences(afterByPath.get(filePath) || "", criterion.from);
-      const beforeNew = countOccurrences(beforeByPath.get(filePath), criterion.to);
-      const afterNew = countOccurrences(afterByPath.get(filePath) || "", criterion.to);
+      const beforeOld = countVisiblePhrase(beforeByPath.get(filePath), criterion.from);
+      const afterOld = countVisiblePhrase(afterByPath.get(filePath) || "", criterion.from);
+      const beforeNew = countVisiblePhrase(beforeByPath.get(filePath), criterion.to);
+      const afterNew = countVisiblePhrase(afterByPath.get(filePath) || "", criterion.to);
       if (afterOld >= beforeOld || afterNew <= beforeNew) {
         findings.push({ status: "failed", code: "REQUESTED_TEXT_NOT_REPLACED", message: "The candidate did not perform the requested literal text replacement in the identified target.", mandatory: true, criterionId: criterion.id, affectedFiles: [filePath] });
       }

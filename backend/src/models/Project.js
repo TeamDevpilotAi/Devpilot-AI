@@ -143,6 +143,11 @@ const projectSchema = new mongoose.Schema(
       type: [mongoose.Schema.Types.Mixed],
       default: [],
     },
+    previewDraftFiles: {
+      type: [mongoose.Schema.Types.Mixed],
+      default: [],
+    },
+    previewDraftUpdatedAt: { type: Date, default: null },
     editorDesign: {
       type: mongoose.Schema.Types.Mixed,
       default: () => ({}),

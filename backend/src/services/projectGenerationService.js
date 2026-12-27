@@ -6859,6 +6859,7 @@ async function generateProjectStaged({ context, providerPayload, fileProviderPay
     }
     let response;
     let attemptsUsed = 0;
+    let lastProviderAttemptTimedOut = false;
     let activeReservationId = null;
     let requestDiagnosticEnded = false;
     const requestStartedAt = monotonicNow();
@@ -6988,13 +6989,22 @@ async function generateProjectStaged({ context, providerPayload, fileProviderPay
         timeoutMs: safeAttemptTimeoutMs,
         providerDiagnosticContext,
         providerDiagnosticState,
-         onProviderAttemptEnd: (sample) => stagedRequestBudget.recordAttempt({
-           ...sample,
-           requestedFileCount: requestedFiles.length,
-           workloadProfile,
-           phase,
-         }),
+         onProviderAttemptEnd: (sample) => {
+           lastProviderAttemptTimedOut = sample.normalizedErrorCategory === "timeout";
+           stagedRequestBudget.recordAttempt({
+             ...sample,
+             requestedFileCount: requestedFiles.length,
+             workloadProfile,
+             phase,
+           });
+         },
         onProviderAttempt: (_phase, attempt) => {
+           // A retry cannot improve a timed-out multi-file request. Route it
+           // straight to the existing smaller-batch recovery path instead of
+           // letting retry admission mask the timeout as budget exhaustion.
+           if (attempt > 1 && lastProviderAttemptTimedOut && requestedFiles.length > 1) {
+             throw makeProviderTimeoutError({ generationId, phase, timeoutMs: getProviderTimeoutMs() });
+           }
            if (attempt > 1) {
              if (activeReservationId) stagedRequestBudget.fail(activeReservationId);
              activeReservationId = stagedRequestBudget.addPotential(1, phase, {
@@ -8035,6 +8045,7 @@ async function repairCandidateThroughStageFive(candidate, validationResult, cont
   validate,
   addStageFourEvidence,
   beforeRound,
+  onCandidateUpdate,
   ...repairOptions
 } = {}) {
   let currentCandidate = candidate;
@@ -8055,6 +8066,7 @@ async function repairCandidateThroughStageFive(candidate, validationResult, cont
     });
     currentCandidate = repaired.candidate;
     currentValidation = repaired.validation;
+    await onCandidateUpdate?.(currentCandidate);
     if (!currentValidation?.value) break;
     const changedFilePaths = changedGeneratedFilePaths(before.files, currentCandidate.files);
     const remaining = (currentValidation?.blockingIssues || []).filter((issue) => issue && issue.severity !== "advisory");
@@ -8076,6 +8088,8 @@ async function repairCandidateThroughStageFive(candidate, validationResult, cont
       remainingIssueCodes: safeIssueCodes(remaining),
       stopReason,
       changedFilePaths,
+      affectedFiles: validationDiagnosticMetadata(remaining).affectedFiles,
+      validationDiagnostics: validationDiagnosticMetadata(remaining).validationDiagnostics,
     });
     if (!remaining.length || stopReason) break;
   }
@@ -8111,31 +8125,38 @@ function validationDiagnosticMetadata(issues) {
     .map((value) => value.trim()))].slice(0, 12);
   const affectedFiles = [...new Set(values.flatMap((issue) => [
     issue?.file,
+    issue?.path,
+    issue?.filePath,
     ...(Array.isArray(issue?.affectedFiles) ? issue.affectedFiles : []),
   ]).filter((value) => typeof value === "string" && value.trim()))].slice(0, 20);
   return {
     issueCodes: safeIssueCodes(values),
     affectedFiles,
-    validationDiagnostics: values.map((issue) => ({
-      code: issue?.code,
-      file: issue?.file || issue?.filePath || issue?.path || issue?.affectedFiles?.[0],
-      line: issue?.line,
-      column: issue?.column,
-      message: issue?.message,
-      method: issue?.method,
-      requestPath: issue?.requestPath,
-      integrationStatus: issue?.integrationStatus,
-      ...(["private-key", "credential-assignment", "provider-key-pattern"].includes(issue?.detectionRule)
-        ? { detectionRule: issue.detectionRule }
-        : {}),
-      ...(issue?.referenceId ? { referenceId: issue.referenceId } : {}),
-      ...(issue?.profileIssueCode ? { profileIssueCode: issue.profileIssueCode } : {}),
-      ...(Array.isArray(issue?.fields) ? { fields: issue.fields } : {}),
-      ...(issue?.reason ? { reason: issue.reason } : {}),
-      ...(safeSectionIds(issue?.missingSectionIds).length
-        ? { missingSectionIds: safeSectionIds(issue.missingSectionIds) }
-        : {}),
-    })),
+    validationDiagnostics: values.map((issue) => {
+      const pages = [...new Set([...(Array.isArray(issue?.pages) ? issue.pages : []), ...(Array.isArray(issue?.missingPages) ? issue.missingPages : [])])].slice(0, 8);
+      const missingSectionIds = safeSectionIds(issue?.missingSectionIds);
+      return {
+        code: issue?.code,
+        file: issue?.file || issue?.filePath || issue?.path || issue?.affectedFiles?.[0],
+        line: issue?.line,
+        column: issue?.column,
+        message: issue?.message,
+        method: issue?.method,
+        requestPath: issue?.requestPath,
+        integrationStatus: issue?.integrationStatus,
+        ...(pages.length ? { pages } : {}),
+        ...(Array.isArray(issue?.expectedRoutes) ? { expectedRoutes: issue.expectedRoutes.slice(0, 8) } : {}),
+        ...(Array.isArray(issue?.ambiguities) ? { routeEvidenceAmbiguities: issue.ambiguities.slice(0, 8) } : {}),
+        ...(["private-key", "credential-assignment", "provider-key-pattern"].includes(issue?.detectionRule)
+          ? { detectionRule: issue.detectionRule }
+          : {}),
+        ...(issue?.referenceId ? { referenceId: issue.referenceId } : {}),
+        ...(issue?.profileIssueCode ? { profileIssueCode: issue.profileIssueCode } : {}),
+        ...(Array.isArray(issue?.fields) ? { fields: issue.fields } : {}),
+        ...(issue?.reason ? { reason: issue.reason } : {}),
+        ...(missingSectionIds.length ? { missingSectionIds } : {}),
+      };
+    }),
   };
 }
 
@@ -9626,6 +9647,7 @@ async function generateProjectStagedIntegratedForInitial(plan, context, {
   generationId,
   deadlineAt,
   signal,
+  onDraftUpdate,
 } = {}) {
   // Lazy loading avoids a circular dependency: the adapter uses this service
   // for its provider, budget, and validation helpers.
@@ -9642,6 +9664,14 @@ async function generateProjectStagedIntegratedForInitial(plan, context, {
     limits: plan.stagedLimits,
     downstreamReserve: plan.downstreamReserve,
     candidateValidationOptions: { isFollowUp: false, initialWholeProject: true },
+    ...(typeof onDraftUpdate === "function" ? {
+      candidateValidator: async (candidate, candidateContext, validationOptions) => {
+        if (Array.isArray(candidate?.files) && candidate.files.length) {
+          await onDraftUpdate({ generatedFiles: candidate.files, projectName: candidate.project?.name, layoutIslands: candidate.layoutIslands || null });
+        }
+        return validateCandidate(candidate, candidateContext, validationOptions);
+      },
+    } : {}),
   });
   try {
     return mapAuthorizedStagedResult(result, generationId, context);
@@ -9794,7 +9824,7 @@ async function generateCandidate(plan, context, {
   return payload;
 }
 
-async function generateProject(context, { continuation = null, generationId = randomUUID(), deadlineAt, signal, isFollowUp = false, diagnosticSink = null } = {}) {
+async function generateProject(context, { continuation = null, generationId = randomUUID(), deadlineAt, signal, isFollowUp = false, diagnosticSink = null, onDraftUpdate = null } = {}) {
   const generationDeadline = Number.isFinite(deadlineAt) ? deadlineAt : Date.now() + getGenerationBudgetMs();
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
@@ -9888,6 +9918,7 @@ async function generateProject(context, { continuation = null, generationId = ra
       generationId,
       deadlineAt: generationDeadline,
       signal,
+      onDraftUpdate,
     });
   } else {
     payload = await generateCandidate(plan, context, {
@@ -9987,6 +10018,15 @@ async function generateProject(context, { continuation = null, generationId = ra
     console.info("Repaired generated CSS references before quality review:", JSON.stringify({ generationId, phase: "initial-generation", addedFileCount: initialStylesheetRepair.added.length }));
   }
 
+  const publishDraft = async (candidate) => {
+    if (typeof onDraftUpdate !== "function" || !Array.isArray(candidate?.files) || !candidate.files.length) return;
+    await onDraftUpdate({
+      generatedFiles: candidate.files,
+      projectName: candidate.projectName,
+      layoutIslands: candidate.layoutIslands || null,
+    });
+  };
+  await publishDraft(payload);
   const initialCandidate = payload;
   if (usedStagedGeneration) assertDownstreamReserve(generationDeadline, "quality-validation", generationId, downstreamReserve, callBudget?.diagnosticSink);
   else assertGenerationBudget(generationDeadline, "quality-validation", generationId, LOCAL_PHASE_MINIMUM_BUDGET_MS, diagnosticSink);
@@ -10078,6 +10118,7 @@ async function generateProject(context, { continuation = null, generationId = ra
         beforeRound: () => {
           if (usedStagedGeneration) assertDownstreamReserve(generationDeadline, "quality-repair", generationId, downstreamReserve, callBudget?.diagnosticSink);
         },
+        onCandidateUpdate: publishDraft,
         validate: (candidate) => runSynchronousGenerationPhase({ generationId, phase: "stage-four-revalidation", deadlineAt: generationDeadline, callBudget }, () => validateCandidate(candidate, context, validationOptions())),
         addStageFourEvidence: appendStageFourEvidence,
       });
@@ -10103,7 +10144,9 @@ async function generateProject(context, { continuation = null, generationId = ra
           refusalReason: round.stopReason,
           issueCodes: round.issueCodes,
           revalidatedIssueCodes: round.remainingIssueCodes,
-          affectedFiles: validationDiagnosticMetadata(validation.blockingIssues).affectedFiles,
+          affectedFiles: round.affectedFiles,
+          validationDiagnostics: round.validationDiagnostics,
+          files: round.changedFilePaths,
           reason: round.stopReason,
         }, diagnosticSink);
       }
@@ -10138,7 +10181,7 @@ async function generateProject(context, { continuation = null, generationId = ra
         downstreamReserve.release("postRepairReview");
       }
       if (remainingAllIssues.length) {
-        repairFailureDetails = { qualityIssues: remainingAllIssues };
+        repairFailureDetails = { qualityIssues: remainingAllIssues, repairRounds: repaired.rounds };
         throw new Error("Repair output quality checks failed.");
       }
       if (usedStagedGeneration) downstreamReserve.release("qualityRepair");
@@ -10151,10 +10194,22 @@ async function generateProject(context, { continuation = null, generationId = ra
         const initialFindings = allInitialFindings.slice(0, 5)
           .map((item) => `${item.code}: ${item.message}`).join(" ").slice(0, 220);
         const repairStatus = repairFailure.upstreamStatus ? `, upstream HTTP ${repairFailure.upstreamStatus}` : "";
+        const repairRounds = Array.isArray(repairFailureDetails?.repairRounds) ? repairFailureDetails.repairRounds : [];
+        const stopReason = repairRounds.at(-1)?.stopReason;
+        const stopSummary = stopReason === "repair-produced-no-file-changes" || stopReason === "same-blockers-returned-after-repair"
+          ? `Stopped after ${repairRounds.length} rounds; no progress.`
+          : repairRounds.length ? `Stopped after ${repairRounds.length} rounds.` : "";
+        const remainingFindings = (repairFailureDetails?.qualityIssues || []).slice(0, 3).map((issue) => {
+          const filePath = issue?.path || issue?.filePath || issue?.file || issue?.affectedFiles?.[0];
+          const location = typeof filePath === "string" && filePath ? ` at ${filePath}` : "";
+          return `${issue?.code || "VALIDATION_FINDING"}${location}`;
+        }).join(", ");
         const repairFindings = repairFailure.issueCodes.length
-          ? ` Repair validation findings (${repairFailure.issueCodes.length}): ${repairFailure.issueCodes.join(", ")}${repairFailure.issueFields?.length ? `; mismatched profile fields: ${repairFailure.issueFields.join(", ")}` : ""}.`
+          ? ` Repair validation findings (${repairFailure.issueCodes.length}): ${remainingFindings || repairFailure.issueCodes.join(", ")}${repairFailure.issueFields?.length ? `; mismatched profile fields: ${repairFailure.issueFields.join(", ")}` : ""}.`
           : "";
-        const message = `The generated website still has blocking validation findings after up to ${MAX_STAGE_REPAIR_ROUNDS} Stage 4/5 repair rounds. Initial frontend quality checks failed (${qualityIssues.length}); profile configuration checks failed (${initialProfileIssues.length}); request-outcome checks failed (${outcomeIssues.length}). Repair failed at ${repairFailure.stage} (${repairFailure.type}, ${repairFailure.code}${repairStatus}): ${repairFailure.explanation}${repairFindings} Initial findings: ${initialFindings}`.slice(0, 500);
+        const message = repairFailure.type === "quality-rules-still-failing" && repairRounds.length
+          ? `Stage 4 still found blocking issues after Stage 5 repair. ${stopSummary} Initial checks: frontend ${qualityIssues.length}, profile ${initialProfileIssues.length}, outcome ${outcomeIssues.length}.${repairFindings}`.slice(0, 500)
+          : `The generated website still has blocking validation findings after Stage 4/5 repair. Initial frontend quality checks failed (${qualityIssues.length}); profile configuration checks failed (${initialProfileIssues.length}); request-outcome checks failed (${outcomeIssues.length}). Repair failed at ${repairFailure.stage} (${repairFailure.type}, ${repairFailure.code}${repairStatus}): ${repairFailure.explanation}${repairFindings} Initial findings: ${initialFindings}`.slice(0, 500);
         console.error("Generation quality repair failed:", JSON.stringify({
           generationId,
           phase: "quality-repair",
@@ -10202,6 +10257,7 @@ async function generateProject(context, { continuation = null, generationId = ra
           signal,
           callBudget,
         });
+        await publishDraft(payload);
         const changedFilePaths = changedGeneratedFilePaths(candidateBeforeRepair.files, payload.files);
         validation = runSynchronousGenerationPhase({ generationId, phase: "backend-integration-repair-validation", deadlineAt: generationDeadline, callBudget }, () => validateCandidate(payload, context, validationOptions()));
         throwCandidateValidationFailure(validation);

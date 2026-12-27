@@ -14,6 +14,12 @@ export function getWorkspaceSourceFiles(files) {
   return files.filter((file) => typeof file?.path === 'string' && file.path.trim() && typeof file?.content === 'string')
 }
 
+export function getWorkspacePreviewFiles(project) {
+  const draftFiles = getWorkspaceSourceFiles(project?.previewDraftFiles)
+  if (draftFiles.length) return draftFiles
+  return getWorkspaceSourceFiles(project?.generatedFiles)
+}
+
 export function resolveWorkspaceSourceFile(files, selectedPath = '') {
   const sourceFiles = getWorkspaceSourceFiles(files)
   return sourceFiles.find((file) => file.path === selectedPath) || sourceFiles[0] || null
@@ -127,11 +133,12 @@ export function shouldReconcileWorkspaceGeneration(project, initialSubmitting = 
 }
 
 export async function recoverInitialGeneration(error, readProject) {
-  if (error?.code && error.code !== 'GENERATION_IN_PROGRESS') return null
+  if (error?.code && error.code !== 'GENERATION_IN_PROGRESS' && error.draftAvailable !== true) return null
   try {
     const saved = await readProject()
     if (saved?.generationStatus === 'generating') return saved
     if (saved?.generationStatus === 'completed' && getWorkspaceSourceFiles(saved.generatedFiles).length) return saved
+    if (saved?.generationStatus === 'failed' && getWorkspacePreviewFiles(saved).length) return saved
   } catch {
     // Preserve the original generation error and reference if the status read also fails.
   }
@@ -165,12 +172,12 @@ export function getPersistedWorkspaceTaskStatus(project, messages, activeClientM
 }
 
 export function hasWorkspacePreviewOutput(project, workspaceState) {
-  const hasGeneratedFiles = Array.isArray(project?.generatedFiles) && project.generatedFiles.length > 0
+  const hasGeneratedFiles = getWorkspacePreviewFiles(project).length > 0
   return hasGeneratedFiles && ['completed', 'preserved', 'generating'].includes(workspaceState)
 }
 
 export function getWorkspaceGenerationState(project, isSubmitting = false) {
-  const hasGeneratedFiles = Array.isArray(project?.generatedFiles) && project.generatedFiles.length > 0
+  const hasGeneratedFiles = getWorkspacePreviewFiles(project).length > 0
   if (isSubmitting || project?.generationStatus === 'generating') return 'generating'
   if (project?.generationStatus === 'completed' && hasGeneratedFiles) return 'completed'
   if (project?.generationStatus === 'failed' && hasGeneratedFiles) return 'preserved'
@@ -209,7 +216,7 @@ export function getWorkspaceComposerState({ hasPreviewOutput = false, sendingFol
 
 export function resolveGenerationSummary(project) {
   const requirements = project?.requirements || {}
-  const files = Array.isArray(project?.generatedFiles) ? project.generatedFiles : []
+  const files = getWorkspacePreviewFiles(project)
   const pages = Array.isArray(requirements.pages) ? requirements.pages.filter(Boolean) : []
   const features = Array.isArray(requirements.features) ? requirements.features.filter(Boolean) : []
   const designPreferences = Array.isArray(requirements.designPreferences)
@@ -254,7 +261,7 @@ export function buildInitialResponseMessage(project) {
   const pages = summary.pages.length ? summary.pages.join(', ') : 'the requested pages'
   const direction = summary.designDirection.length ? summary.designDirection.join(', ') : 'the saved design direction'
   const features = summary.features.length ? ` Key functionality includes ${summary.features.join(', ')}.` : ''
-  return `I created ${summary.fileCount} saved project files for ${pages}, using ${direction}.${features} The project is ready to review in Preview and refine through this conversation.`
+  return `The website preview is live and generation checks passed. I created ${summary.fileCount} project files for ${pages}, using ${direction}.${features} You can refine it through this conversation.`
 }
 
 export function getWorkspaceConversationMessages(project, messages) {
@@ -276,12 +283,18 @@ export function getWorkspaceConversationMessages(project, messages) {
     })
   }
 
-  const hasGeneratedOutput = Array.isArray(project?.generatedFiles) && project.generatedFiles.length > 0
+  const hasGeneratedOutput = getWorkspacePreviewFiles(project).length > 0
   if (hasGeneratedOutput && !hasPersistedInitialResponse) {
     initialMessages.push({
       id: 'workspace-initial-response',
       role: 'assistant',
-      content: buildInitialResponseMessage(project),
+      content: project?.previewDraftFiles?.length
+        ? project.generationStatus === 'generating'
+          ? 'The Stage 3 draft is live in preview. Final checks and any targeted repairs are still running.'
+          : project.generationError?.includes('unresolved validation findings')
+            ? 'The preview is live with unresolved validation findings. Ask DevPilot to fix them in this project.'
+            : 'The preview draft is live, but final checks did not finish. Ask DevPilot to continue in this project.'
+        : buildInitialResponseMessage(project),
       status: 'completed',
       local: true,
     })

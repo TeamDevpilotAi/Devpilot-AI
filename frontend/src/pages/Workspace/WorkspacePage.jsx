@@ -22,6 +22,7 @@ import {
   resolveWorkspaceSourceFile,
   getWorkspaceGenerationState,
   getWorkspaceSourceFiles,
+  getWorkspacePreviewFiles,
   getPersistedWorkspaceTaskStatus,
   hasWorkspacePreviewOutput,
   isStaleFollowUpTerminalSnapshot,
@@ -210,6 +211,24 @@ export default function WorkspacePage({ isSidebarOpen = false, onSidebarToggle }
   )
 
   useEffect(() => {
+    const draftUpdatedAt = liveGenerationProgress?.previewDraftUpdatedAt
+    if (!draftUpdatedAt || (!generationSubmitting && !sendingFollowUp) || !workspaceProjectId) return undefined
+    let disposed = false
+    getProject(workspaceProjectId).then((response) => {
+      if (disposed) return
+      const savedProject = getProjectFromResponse(response)
+      if (!savedProject || !getWorkspacePreviewFiles(savedProject).length) return
+      if (Date.parse(savedProject.previewDraftUpdatedAt || '') < Date.parse(draftUpdatedAt)) return
+      setProject((current) => {
+        if (!current || getProjectId(current) !== workspaceProjectId) return current
+        if (Date.parse(current.previewDraftUpdatedAt || '') >= Date.parse(savedProject.previewDraftUpdatedAt || '')) return current
+        return savedProject
+      })
+    }).catch(() => {})
+    return () => { disposed = true }
+  }, [generationSubmitting, liveGenerationProgress?.previewDraftUpdatedAt, sendingFollowUp, workspaceProjectId])
+
+  useEffect(() => {
     if (!shouldReconcileWorkspaceGeneration({ generationStatus: workspaceGenerationStatus }, generationSubmitting)) return undefined
     const projectId = workspaceProjectId
     if (!projectId) return undefined
@@ -301,8 +320,7 @@ export default function WorkspacePage({ isSidebarOpen = false, onSidebarToggle }
     const instruction = typeof rawInstruction === 'string' ? rawInstruction.trim() : ''
     const projectId = projectIdRef.current || getProjectId(project)
     const canEditProject = ['completed', 'failed'].includes(project?.generationStatus)
-      && Array.isArray(project?.generatedFiles)
-      && project.generatedFiles.length > 0
+      && getWorkspacePreviewFiles(project).length > 0
     if (!instruction || !projectId || sendingFollowUp || generationSubmitting || !canEditProject) return
 
     const pendingMessage = createPendingConversationMessage(instruction)
@@ -369,7 +387,9 @@ export default function WorkspacePage({ isSidebarOpen = false, onSidebarToggle }
       setFollowUpStatus('completed')
     } catch (error) {
       deliveryMonitorStopped = true
-      setFollowUpError(error?.message || 'The AI change could not be applied.')
+      setFollowUpError(error?.draftAvailable
+        ? `The preview draft is updated and available with remaining issues. ${error.message || ''}`.trim()
+        : (error?.message || 'The AI change could not be applied.'))
       setFollowUpStatus(classifyFollowUpFailure(error))
       setConversation((current) => current.map((message) => message.id === pendingMessage.id
         ? (() => {
@@ -446,12 +466,14 @@ export default function WorkspacePage({ isSidebarOpen = false, onSidebarToggle }
   const projectId = workspaceProjectId
   const hasPreviewOutput = hasWorkspacePreviewOutput(project, workspaceState)
   const visibleGenerationError = generationError || (project?.generationStatus === 'failed' ? project.generationError : '')
-  const sourceFiles = useMemo(() => getWorkspaceSourceFiles(project?.generatedFiles), [project?.generatedFiles])
+  const previewFiles = useMemo(() => getWorkspacePreviewFiles(project), [project])
+  const sourceFiles = useMemo(() => getWorkspaceSourceFiles(previewFiles), [previewFiles])
   const selectedFile = resolveWorkspaceSourceFile(sourceFiles, selectedFilePath)
   const displayMessages = useMemo(() => getWorkspaceConversationMessages(project, conversation), [project, conversation])
   const persistedGenerationActive = shouldReconcileWorkspaceGeneration(project)
-  const activityLabel = (generationSubmitting && !stoppingGeneration && batchProgress)
-    || (persistedGenerationActive && !sendingFollowUp && liveGenerationProgress?.message)
+  const activityLabel = (generationSubmitting && !stoppingGeneration && liveGenerationProgress?.message)
+    || (generationSubmitting && !stoppingGeneration && batchProgress)
+    || (persistedGenerationActive && liveGenerationProgress?.message)
     || getWorkspaceActivityLabel({ generationSubmitting: generationSubmitting || (persistedGenerationActive && !sendingFollowUp), sendingFollowUp, stoppingGeneration })
   const composerState = getWorkspaceComposerState({ hasPreviewOutput, sendingFollowUp, generationSubmitting: generationSubmitting || persistedGenerationActive, stoppingGeneration, instruction: followUp })
 
@@ -489,7 +511,7 @@ export default function WorkspacePage({ isSidebarOpen = false, onSidebarToggle }
             <Conversation messages={displayMessages} error={conversationError} user={user} activityLabel={activityLabel} completedActivity={completedActivity} onRetryMessage={retryFollowUp} />
             <form className={styles.composer} onSubmit={submitFollowUp}>
               {followUpError && <p className={styles.errorText} role="alert">{followUpError}</p>}
-              {followUpStatus && <p className={followUpStatus.endsWith('failed') || followUpStatus === 'network-unknown' ? styles.errorText : styles.composerNote} role="status">{getFollowUpStatusMessage(followUpStatus)}</p>}
+              {followUpStatus && <p className={followUpStatus.endsWith('failed') || followUpStatus === 'network-unknown' ? styles.errorText : styles.composerNote} role="status">{sendingFollowUp && liveGenerationProgress?.message ? liveGenerationProgress.message : getFollowUpStatusMessage(followUpStatus)}</p>}
               <div className={styles.composerRow}>
                 <textarea
                   className={styles.composerInput}
@@ -538,7 +560,7 @@ export default function WorkspacePage({ isSidebarOpen = false, onSidebarToggle }
             <BrowserVerificationStatus project={project} />
             <div className={styles.previewStage}>
               {hasPreviewOutput
-                ? <div className={styles.previewFrame}><GeneratedAppPreview files={project.generatedFiles} selectedFile={selectedFile} mode={activeWorkspaceView} initialRoute={currentRoute} onNavigation={setCurrentRoute} /></div>
+                ? <div className={styles.previewFrame}><GeneratedAppPreview files={previewFiles} selectedFile={selectedFile} mode={activeWorkspaceView} initialRoute={currentRoute} onNavigation={setCurrentRoute} /></div>
                 : <GenerationState state={workspaceState} onRetry={retryGeneration} />}
             </div>
           </section>

@@ -156,6 +156,17 @@ function sanitizeValidationDiagnostics(values) {
     const profileFields = sanitizeDesignProfileFields(value?.fields);
     const missingSectionIds = sanitizeSectionIds(value?.missingSectionIds);
     const detectionRule = SENSITIVE_DETECTION_RULES.has(value?.detectionRule) ? value.detectionRule : null;
+    const pages = [...new Set((Array.isArray(value?.pages) ? value.pages : [])
+      .filter((page) => typeof page === "string")
+      .map((page) => sanitizeValidationMessage(page))
+      .filter(Boolean))].slice(0, 8);
+    const expectedRoutes = [...new Set((Array.isArray(value?.expectedRoutes) ? value.expectedRoutes : [])
+      .filter((route) => typeof route === "string" && /^\/[A-Za-z0-9/_-]{0,120}$/.test(route)))]
+      .slice(0, 8);
+    const routeEvidenceAmbiguities = (Array.isArray(value?.routeEvidenceAmbiguities) ? value.routeEvidenceAmbiguities : [])
+      .map((item) => ({ filePath: sanitizeDiagnosticPath(item?.filePath), reason: sanitizeValidationMessage(item?.reason) }))
+      .filter((item) => item.filePath || item.reason)
+      .slice(0, 8);
     if (path) diagnostic.path = path;
     if (requestPath && requestPath.startsWith("/")) diagnostic.requestPath = requestPath;
     if (["GET", "POST", "PUT", "PATCH", "DELETE"].includes(value?.method)) diagnostic.method = value.method;
@@ -168,6 +179,9 @@ function sanitizeValidationDiagnostics(values) {
     if (profileIssueCode) diagnostic.profileIssueCode = profileIssueCode;
     if (profileFields.length) diagnostic.fields = profileFields;
     if (missingSectionIds.length) diagnostic.missingSectionIds = missingSectionIds;
+    if (pages.length) diagnostic.pages = pages;
+    if (expectedRoutes.length) diagnostic.expectedRoutes = expectedRoutes;
+    if (routeEvidenceAmbiguities.length) diagnostic.routeEvidenceAmbiguities = routeEvidenceAmbiguities;
     if (detectionRule) diagnostic.detectionRule = detectionRule;
     return diagnostic;
   }).filter((value) => value.code || value.file || value.path || value.dependency || value.line !== null || value.column !== null);

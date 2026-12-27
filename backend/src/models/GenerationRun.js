@@ -62,6 +62,13 @@ const validationDiagnosticSchema = new mongoose.Schema({
   integrationStatus: { type: String, enum: ["matched", "missing", "method_mismatch", "ambiguous_path", "inconclusive_frontend", "inconclusive_backend", null], default: null },
   dependency: { type: String, trim: true, maxlength: MAX_PATH_LENGTH, default: null },
   reason: { type: String, trim: true, maxlength: 240, default: null },
+  pages: { type: [{ type: String, trim: true, maxlength: 80 }], default: undefined },
+  expectedRoutes: { type: [{ type: String, trim: true, maxlength: 128 }], default: undefined },
+  routeEvidenceAmbiguities: {
+    type: [{ filePath: { type: String, trim: true, maxlength: MAX_PATH_LENGTH }, reason: { type: String, trim: true, maxlength: 160 } }],
+    default: undefined,
+    validate: [(items) => items.length <= 8, "Too many route evidence ambiguities."],
+  },
   detectionRule: { type: String, enum: ["private-key", "credential-assignment", "provider-key-pattern"], default: null },
 }, { _id: false, strict: true });
 

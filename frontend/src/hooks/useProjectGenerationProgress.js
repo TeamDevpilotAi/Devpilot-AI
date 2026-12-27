@@ -27,6 +27,7 @@ export function useProjectGenerationProgress(projectId, active) {
         }
         setProgress({
           ...(result?.active && typeof result.progress?.message === 'string' ? result.progress : {}),
+          previewDraftUpdatedAt: result.previewDraftUpdatedAt || null,
           active: result.active === true,
           generationStatus: result.generationStatus,
           generationError: typeof result.generationError === 'string' ? result.generationError : '',

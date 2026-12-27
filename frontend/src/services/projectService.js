@@ -35,6 +35,7 @@ function createProjectError(data, fallbackMessage) {
   const error = new Error(data?.message || fallbackMessage)
   error.code = typeof data?.code === 'string' ? data.code : undefined
   error.requestId = requestId
+  error.draftAvailable = data?.draftAvailable === true
   error.deliveryStatus = typeof data?.deliveryStatus === 'string' ? data.deliveryStatus : undefined
   return error
 }

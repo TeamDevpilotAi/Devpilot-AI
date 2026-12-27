@@ -51,6 +51,7 @@ function generationProgressFromDiagnostic(event = {}) {
   if (!isProgressEvent) return null;
   const labels = {
     "context-construction": "Preparing project requirements and assets",
+    "follow-up-context-construction": "Preparing your requested change",
     "staged-generation": "Preparing the frontend and backend generation stages",
     "staged-manifest": "Planning project files and dependencies",
     "staged-assembly": "Combining generated frontend and backend files",
@@ -64,6 +65,7 @@ function generationProgressFromDiagnostic(event = {}) {
     "frontend-buildability": "Checking that the generated frontend can build",
     "completion-authorization": "Confirming the generated project is complete",
     "project-persistence": "Saving the validated project",
+    "follow-up-project-persistence": "Saving your validated changes",
   };
   let message = labels[phase] || null;
   if (phase === "staged-file-generation") {
@@ -942,6 +944,7 @@ const generateProjectForUser = async (req, res) => {
   let claimedProject;
   let postGenerationVerification = null;
   let generationStage = "load-project";
+  let draftPersisted = false;
   try {
     const project = await Project.findOne({ _id: id, user: req.userId });
     if (!project) return res.status(404).json({ success: false, message: "Project not found." });
@@ -976,7 +979,7 @@ const generateProjectForUser = async (req, res) => {
     if (!checkedRequirements.valid) return requirementsValidationResponse(res, checkedRequirements);
     generationStage = "claim-generation";
     const staleBefore = generationStaleBefore(configuredGenerationBudgetMs);
-    const resumable = Boolean(process.env.VERCEL && req.body?.resumable === true);
+    const resumable = req.body?.resumable === true;
     const resume = resumable && req.body?.continueFrom;
     // Only explicit retries of failed jobs or expired leases may reuse a saved prefix.
     const restore = resume || (resumable && ["failed", "generating"].includes(project.generationStatus));
@@ -1004,6 +1007,7 @@ const generateProjectForUser = async (req, res) => {
     if (!claimedProject) {
       return res.status(409).json({ success: false, code: "GENERATION_IN_PROGRESS", requestId: generationId, message: "This project is already generating." });
     }
+    draftPersisted = Array.isArray(claimedProject.previewDraftFiles) && claimedProject.previewDraftFiles.length > 0;
     activeGenerationProgress.set(id, {
       generationId,
       phase: "starting",
@@ -1036,7 +1040,17 @@ const generateProjectForUser = async (req, res) => {
       previous: restore && claimedProject.generationCheckpoint ? JSON.parse(claimedProject.generationCheckpoint) : null,
       pause(state, total) { throw new GenerationCheckpoint(state, total); },
     } : null;
-    const result = await generateProject(context, { continuation, generationId, deadlineAt: generationDeadlineAt, signal: clientAbortController.signal, diagnosticSink: diagnosticCollector });
+    const persistPreviewDraft = async (draft) => {
+      if (clientAbortController.signal.aborted) throw new ProjectGenerationError("Generation was cancelled.", "GENERATION_CANCELLED", { generationId, stage: "preview-draft-persistence" });
+      assertPersistenceDeadline(generationDeadlineAt, generationId, "preview-draft-persistence");
+      const saved = await Project.updateOne(
+        { _id: id, user: req.userId, generationStatus: "generating", generationRunId: generationId, generationCancellationRequested: { $ne: true } },
+        { $set: { previewDraftFiles: draft.generatedFiles, previewDraftUpdatedAt: new Date(), layoutIslands: draft.layoutIslands || null, ...(draft.projectName ? { projectName: draft.projectName } : {}) } },
+      );
+      if (!saved.matchedCount) throw new ProjectGenerationError("The project changed while its preview draft was being saved.", "GENERATION_SUPERSEDED", { generationId, stage: "preview-draft-persistence" });
+      draftPersisted = true;
+    };
+    const result = await generateProject(context, { continuation, generationId, deadlineAt: generationDeadlineAt, signal: clientAbortController.signal, diagnosticSink: diagnosticCollector, onDraftUpdate: persistPreviewDraft });
     if (clientAbortController.signal.aborted) {
       throw new ProjectGenerationError("Generation was cancelled because the client disconnected.", "GENERATION_CANCELLED", { generationId, stage: "provider-network" });
     }
@@ -1102,7 +1116,7 @@ const generateProjectForUser = async (req, res) => {
       assertPersistenceDeadline(generationDeadlineAt, generationId, "project-persistence");
       return Project.findOneAndUpdate(
         { _id: id, user: req.userId, generationStatus: "generating", generationRunId: generationId, generationCancellationRequested: { $ne: true } },
-        { $unset: { generationCheckpoint: 1 }, $set: { generatedFiles: result.generatedFiles, layoutIslands: result.layoutIslands || null, projectName: result.projectName, generationStatus: "completed", generationError: "", generationStartedAt: null, generationRunId: "", generationClientRequestId: "", generationCancellationRequested: false, ...(acceptedDesignArtifact ? { designArtifact: acceptedDesignArtifact } : {}) } },
+        { $unset: { generationCheckpoint: 1, previewDraftFiles: 1, previewDraftUpdatedAt: 1 }, $set: { generatedFiles: result.generatedFiles, layoutIslands: result.layoutIslands || null, projectName: result.projectName, generationStatus: "completed", generationError: "", generationStartedAt: null, generationRunId: "", generationClientRequestId: "", generationCancellationRequested: false, ...(acceptedDesignArtifact ? { designArtifact: acceptedDesignArtifact } : {}) } },
         { new: true },
       );
     });
@@ -1158,7 +1172,7 @@ const generateProjectForUser = async (req, res) => {
       try {
         await Project.updateOne(
           { _id: id, user: req.userId, generationStatus: "generating", generationRunId: generationId },
-          { ...(keepPrefix ? {} : { $unset: { generationCheckpoint: 1 } }), $set: { generationStatus: "failed", generationError: failure.message, generationStartedAt: null, generationRunId: "", generationClientRequestId: "", generationCancellationRequested: false } }
+          { ...(keepPrefix ? {} : { $unset: { generationCheckpoint: 1 } }), $set: { generationStatus: "failed", generationError: `${draftPersisted ? (failure.code === "QUALITY_REPAIR_FAILED" ? "Preview is available with unresolved validation findings. " : "Preview draft is available; final checks did not complete. ") : ""}${failure.message}`.slice(0, 500), generationStartedAt: null, generationRunId: "", generationClientRequestId: "", generationCancellationRequested: false } }
         );
       } catch (persistError) {
         console.error("Unable to persist failed project generation status:", JSON.stringify(
@@ -1175,7 +1189,7 @@ const generateProjectForUser = async (req, res) => {
       expected,
     })));
     if (res.destroyed || res.writableEnded) return;
-    return res.status(failure.status).json({ success: false, code: failure.code, requestId: generationId, message: failure.message, taskStatus: failure.code === "GENERATION_CANCELLED" ? "cancelled" : "failed" });
+    return res.status(failure.status).json({ success: false, code: failure.code, requestId: generationId, message: failure.message, draftAvailable: draftPersisted, taskStatus: failure.code === "GENERATION_CANCELLED" ? "cancelled" : "failed" });
   } finally {
     logControllerGenerationDiagnostic({
       generationId,
@@ -1253,7 +1267,7 @@ const getProjectGenerationRuns = async (req, res) => {
 const getProjectGenerationProgress = async (req, res) => {
   try {
     if (!isValidProjectId(req.params.id)) return res.status(400).json({ success: false, message: "Invalid project ID." });
-    const project = await Project.findOne({ _id: req.params.id, user: req.userId }).select("generationStatus generationError").lean();
+    const project = await Project.findOne({ _id: req.params.id, user: req.userId }).select("generationStatus generationError previewDraftUpdatedAt").lean();
     if (!project) return res.status(404).json({ success: false, message: "Project not found." });
     const active = project.generationStatus === "generating";
     const progress = activeGenerationProgress.get(req.params.id);
@@ -1262,6 +1276,7 @@ const getProjectGenerationProgress = async (req, res) => {
       active,
       generationStatus: project.generationStatus,
       generationError: active ? "" : (project.generationError || ""),
+      previewDraftUpdatedAt: project.previewDraftUpdatedAt || null,
       progress: active
         ? (progress ? { phase: progress.phase, message: progress.message, batchIndex: progress.batchIndex || null, totalBatches: progress.totalBatches || null, updatedAt: progress.updatedAt } : {
           phase: "starting",
@@ -1322,6 +1337,7 @@ const followUpProject = async (req, res) => {
 
   let claimedProject;
   let postGenerationVerification = null;
+  let draftPersisted = false;
   try {
     const user = await User.findById(req.userId).select("userType");
     if (!user?.userType) return res.status(403).json({ success: false, message: "A valid user persona is required before editing a project." });
@@ -1335,13 +1351,16 @@ const followUpProject = async (req, res) => {
     if (!["completed", "failed"].includes(currentProject.generationStatus) && !staleGenerating) {
       return res.status(409).json({ success: false, message: "Generate the project before requesting AI changes." });
     }
-    if (!Array.isArray(currentProject.generatedFiles) || !currentProject.generatedFiles.length) {
+    const requestedStartingFiles = Array.isArray(currentProject.previewDraftFiles) && currentProject.previewDraftFiles.length
+      ? currentProject.previewDraftFiles
+      : currentProject.generatedFiles;
+    if (!Array.isArray(requestedStartingFiles) || !requestedStartingFiles.length) {
       return res.status(409).json({ success: false, message: "Generate the project before requesting AI changes." });
     }
     if ((currentProject.conversation?.length || 0) + 2 > MAX_CONVERSATION_MESSAGES) {
       return res.status(413).json({ success: false, code: "CONVERSATION_LIMIT_EXCEEDED", message: "This project has reached its conversation limit. Start a new project to continue AI editing." });
     }
-    if (getFollowUpFileContextBytes(currentProject.generatedFiles) > MAX_FOLLOW_UP_FILE_CONTEXT_BYTES) {
+    if (getFollowUpFileContextBytes(requestedStartingFiles) > MAX_FOLLOW_UP_FILE_CONTEXT_BYTES) {
       return res.status(413).json({ success: false, code: "FOLLOW_UP_CONTEXT_TOO_LARGE", message: "This project's generated files are too large to safely prepare for another AI change." });
     }
     const userMessage = { role: "user", content: instruction, status: "pending", deliveryStatus: "sent", clientMessageId: clientRequestId };
@@ -1359,6 +1378,21 @@ const followUpProject = async (req, res) => {
       { new: true },
     );
     if (!claimedProject) return res.status(409).json({ success: false, code: "GENERATION_IN_PROGRESS", message: "This project is already receiving an AI change. Refresh and try again." });
+    const startingFiles = Array.isArray(claimedProject.previewDraftFiles) && claimedProject.previewDraftFiles.length
+      ? claimedProject.previewDraftFiles
+      : claimedProject.generatedFiles;
+    activeGenerationProgress.set(id, {
+      generationId,
+      phase: "follow-up-context-construction",
+      message: "Preparing your requested change",
+      updatedAt: new Date().toISOString(),
+    });
+    const recordDiagnostic = diagnosticCollector.record.bind(diagnosticCollector);
+    diagnosticCollector.record = (event) => {
+      recordDiagnostic(event);
+      const progress = generationProgressFromDiagnostic(event);
+      if (progress) activeGenerationProgress.set(id, { generationId, ...progress });
+    };
     activeGenerationControllers.set(generationControllerKey(id, clientRequestId), { controller: clientAbortController, generationId });
     persistGenerationRunStart({
       collector: diagnosticCollector,
@@ -1380,17 +1414,27 @@ const followUpProject = async (req, res) => {
 
     const context = await runGenerationPhase({ generationId, phase: "follow-up-context-construction", deadlineAt: followUpDeadlineAt, diagnosticSink: diagnosticCollector }, () => buildProjectGenerationContext(claimedProject, {
       userType: user.userType,
-      existingGeneratedFiles: claimedProject.generatedFiles,
+      existingGeneratedFiles: startingFiles,
       ...(claimedProject.designArtifact ? { designArtifact: claimedProject.designArtifact } : {}),
       ...(claimedProject.layoutIslands && typeof claimedProject.layoutIslands === "object" ? { layoutIslands: claimedProject.layoutIslands } : {}),
       conversation: claimedProject.conversation.slice(-MAX_FOLLOW_UP_CONTEXT_MESSAGES),
       followUpInstruction: instruction,
     }));
-    const result = await generateProject(context, { generationId, deadlineAt: followUpDeadlineAt, signal: clientAbortController.signal, isFollowUp: true, diagnosticSink: diagnosticCollector });
+    const persistPreviewDraft = async (draft) => {
+      if (clientAbortController.signal.aborted) throw new ProjectGenerationError("Generation was cancelled.", "GENERATION_CANCELLED", { generationId, stage: "preview-draft-persistence" });
+      assertPersistenceDeadline(followUpDeadlineAt, generationId, "preview-draft-persistence");
+      const saved = await Project.updateOne(
+        { _id: id, user: req.userId, generationStatus: "generating", generationRunId: generationId, generationCancellationRequested: { $ne: true } },
+        { $set: { previewDraftFiles: draft.generatedFiles, previewDraftUpdatedAt: new Date(), layoutIslands: draft.layoutIslands || null, ...(draft.projectName ? { projectName: draft.projectName } : {}) } },
+      );
+      if (!saved.matchedCount) throw new ProjectGenerationError("The project changed while its preview draft was being saved.", "GENERATION_SUPERSEDED", { generationId, stage: "preview-draft-persistence" });
+      draftPersisted = true;
+    };
+    const result = await generateProject(context, { generationId, deadlineAt: followUpDeadlineAt, signal: clientAbortController.signal, isFollowUp: true, diagnosticSink: diagnosticCollector, onDraftUpdate: persistPreviewDraft });
     if (clientAbortController.signal.aborted) {
       throw new ProjectGenerationError("Generation was cancelled because the client disconnected.", "GENERATION_CANCELLED", { generationId, stage: "provider-network" });
     }
-    validateFollowUpFilePreservation(claimedProject.generatedFiles, result.generatedFiles);
+    validateFollowUpFilePreservation(startingFiles, result.generatedFiles);
     generationStage = "follow-up-frontend-buildability";
     await runGenerationPhase({ generationId, phase: "frontend-buildability", deadlineAt: followUpDeadlineAt, diagnosticSink: diagnosticCollector }, () => checkFrontendBuildability(result.generatedFiles, {
       frontendEntrypoint: result.generationMetadata?.entrypoints?.frontend,
@@ -1423,7 +1467,7 @@ const followUpProject = async (req, res) => {
         assertPersistenceDeadline(followUpDeadlineAt, generationId, "follow-up-project-persistence");
         return Project.findOneAndUpdate(
           { _id: id, user: req.userId, generationStatus: "generating", generationRunId: generationId, generationCancellationRequested: { $ne: true } },
-          { $set: { generatedFiles: result.generatedFiles, layoutIslands: followUpLayoutIslands, projectName: result.projectName, generationStatus: "completed", generationError: "", generationStartedAt: null, generationRunId: "", generationClientRequestId: "", generationCancellationRequested: false, conversation: completedConversation, ...(acceptedDesignArtifact ? { designArtifact: acceptedDesignArtifact } : {}) } },
+          { $unset: { previewDraftFiles: 1, previewDraftUpdatedAt: 1 }, $set: { generatedFiles: result.generatedFiles, layoutIslands: followUpLayoutIslands, projectName: result.projectName, generationStatus: "completed", generationError: "", generationStartedAt: null, generationRunId: "", generationClientRequestId: "", generationCancellationRequested: false, conversation: completedConversation, ...(acceptedDesignArtifact ? { designArtifact: acceptedDesignArtifact } : {}) } },
           { new: true },
         );
       });
@@ -1454,7 +1498,7 @@ const followUpProject = async (req, res) => {
       try {
         await Project.updateOne(
           { _id: id, user: req.userId, generationStatus: "generating", generationRunId: generationId },
-          { $set: { generationStatus: "failed", generationError: failure.message, generationStartedAt: null, generationRunId: "", generationClientRequestId: "", generationCancellationRequested: false, "conversation.$[message].status": "failed", "conversation.$[message].deliveryStatus": "sent", "conversation.$[message].error": failure.message } },
+          { $set: { generationStatus: "failed", generationError: `${draftPersisted || claimedProject.previewDraftFiles?.length ? (failure.code === "QUALITY_REPAIR_FAILED" ? "Preview is available with unresolved validation findings. " : "Preview draft is available; final checks did not complete. ") : ""}${failure.message}`.slice(0, 500), generationStartedAt: null, generationRunId: "", generationClientRequestId: "", generationCancellationRequested: false, "conversation.$[message].status": "failed", "conversation.$[message].deliveryStatus": "sent", "conversation.$[message].error": failure.message } },
           { arrayFilters: [{ "message.role": "user", "message.clientMessageId": clientRequestId, "message.status": "pending" }] },
         );
       } catch (persistError) {
@@ -1464,7 +1508,7 @@ const followUpProject = async (req, res) => {
     generationRunStatus = error?.code === "GENERATION_CANCELLED" ? "cancelled" : "failed";
     generationRunFinalOutcome = generationRunOutcome(error, "follow-up-generation");
     console.error("Project follow-up failed:", error.message);
-    return res.status(failure.status).json({ success: false, code: failure.code, requestId: generationId, message: failure.message, deliveryStatus: claimedProject ? "sent" : "failed", taskStatus: failure.code === "GENERATION_CANCELLED" ? "cancelled" : "failed" });
+    return res.status(failure.status).json({ success: false, code: failure.code, requestId: generationId, message: failure.message, draftAvailable: draftPersisted || Boolean(claimedProject?.previewDraftFiles?.length), deliveryStatus: claimedProject ? "sent" : "failed", taskStatus: failure.code === "GENERATION_CANCELLED" ? "cancelled" : "failed" });
   } finally {
     logControllerGenerationDiagnostic({
       generationId,
@@ -1504,6 +1548,7 @@ const followUpProject = async (req, res) => {
     res.off?.("close", abortForDisconnect);
     const activeController = activeGenerationControllers.get(generationControllerKey(id, clientRequestId));
     if (activeController?.generationId === generationId) activeGenerationControllers.delete(generationControllerKey(id, clientRequestId));
+    if (activeGenerationProgress.get(id)?.generationId === generationId) activeGenerationProgress.delete(id);
   }
 };
 

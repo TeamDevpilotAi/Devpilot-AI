@@ -9343,7 +9343,7 @@ function validateCandidate(candidate, context = {}, options = {}) {
         .map((page) => typeof page?.name === "string" ? page.name.trim() : "")
         .filter(Boolean)
       : context.requirements?.pages);
-  const frontendQualityIssues = validateFrontendQuality(validatedCandidate.files, {
+  const qualityValidationOptions = {
     devices: context.requirements?.devices,
     assetManifest: context.assetManifest,
     requestedPages,
@@ -9357,7 +9357,35 @@ function validateCandidate(candidate, context = {}, options = {}) {
       ? candidate.pageOwnership
       : (Array.isArray(options.pageOwnership) ? options.pageOwnership : options.assetPropagation?.pageOwnership),
     routeCompletenessAnalyzer: options.routeCompletenessAnalyzer,
+  };
+  const frontendQualityIssues = validateFrontendQuality(validatedCandidate.files, qualityValidationOptions);
+  const baselineFrontendQualityIssues = options.isFollowUp && Array.isArray(context.existingGeneratedFiles)
+    ? validateFrontendQuality(context.existingGeneratedFiles, {
+      ...qualityValidationOptions,
+      requestedPages: [],
+      requireRequestedPageEvidence: false,
+      renderedCompositionEvidence: undefined,
+      pageCompositions: [],
+    })
+    : [];
+  const qualityIssueSignature = (issue) => JSON.stringify(Object.fromEntries(Object.entries(issue)
+    .filter(([key]) => !["line", "column", "start", "end", "offset"].includes(key))
+    .map(([key, value]) => [key, key === "affectedFiles" && Array.isArray(value) ? [...value].sort() : value])
+    .sort(([left], [right]) => left.localeCompare(right))));
+  const baselineQualityIssueCounts = new Map();
+  baselineFrontendQualityIssues.forEach((issue) => {
+    const signature = qualityIssueSignature(issue);
+    baselineQualityIssueCounts.set(signature, (baselineQualityIssueCounts.get(signature) || 0) + 1);
   });
+  const relevantFrontendQualityIssues = options.isFollowUp
+    ? frontendQualityIssues.filter((issue) => {
+      const signature = qualityIssueSignature(issue);
+      const baselineCount = baselineQualityIssueCounts.get(signature) || 0;
+      if (!baselineCount) return true;
+      baselineQualityIssueCounts.set(signature, baselineCount - 1);
+      return false;
+    })
+    : frontendQualityIssues;
   const advisoryQualityCodes = new Set([
     "MISSING_INTERNAL_ROUTE",
     "FORM_QUALITY_WARNING",
@@ -9373,9 +9401,9 @@ function validateCandidate(candidate, context = {}, options = {}) {
   const repairEligibleRouteIssue = (issue) => !options.isFollowUp
     && issue?.code === "MISSING_INTERNAL_ROUTE"
     && issue?.routeCompleteness === "complete";
-  addNormalizedIssues(result, frontendQualityIssues.filter((issue) => repairEligibleRouteIssue(issue) || !advisoryQualityCodes.has(issue.code)), "blocking", validatedCandidate.files, "quality");
-  addNormalizedIssues(result, frontendQualityIssues.filter((issue) => advisoryQualityCodes.has(issue.code) && !repairEligibleRouteIssue(issue)), "advisory", validatedCandidate.files, "quality");
-  addNormalizedIssues(result, validateDesignProfiles(context, candidate.designProfiles), "blocking", validatedCandidate.files, "quality");
+  addNormalizedIssues(result, relevantFrontendQualityIssues.filter((issue) => repairEligibleRouteIssue(issue) || !advisoryQualityCodes.has(issue.code)), "blocking", validatedCandidate.files, "quality");
+  addNormalizedIssues(result, relevantFrontendQualityIssues.filter((issue) => advisoryQualityCodes.has(issue.code) && !repairEligibleRouteIssue(issue)), "advisory", validatedCandidate.files, "quality");
+  if (!options.isFollowUp) addNormalizedIssues(result, validateDesignProfiles(context, candidate.designProfiles), "blocking", validatedCandidate.files, "quality");
 
   if (options.isFollowUp) {
     const existing = validateGeneratedFileUpdates(context.existingGeneratedFiles);
@@ -9754,7 +9782,9 @@ async function generateCandidate(plan, context, {
   let payload;
   const followUpScope = isFollowUp ? planFollowUpScope(context, stagedLimits) : null;
   state.followUpScope = followUpScope;
-  state.usedStagedGeneration = routing.strategy === "staged" || Boolean(followUpScope);
+  // A follow-up edits the saved project. It should not restart the initial
+  // manifest and file-batch pipeline just because the project is large.
+  state.usedStagedGeneration = !isFollowUp && routing.strategy === "staged";
   const fileProviderPayload = followUpScope
     ? buildProviderPayload(Object.fromEntries(Object.entries(context).filter(([key]) => key !== "existingGeneratedFiles")), providerPayload.model)
     : providerPayload;
@@ -9787,7 +9817,33 @@ async function generateCandidate(plan, context, {
     return result;
   });
 
-  if (state.usedStagedGeneration) {
+  if (isFollowUp) {
+    if (signal?.aborted) throw makeGenerationCancelledError({ generationId, phase: "follow-up-edit" });
+    try {
+      payload = await runGenerationPhase({
+        generationId,
+        phase: "follow-up-edit",
+        deadlineAt,
+        callBudget,
+      }, () => requestProviderProject(providerPayload, apiKey, {
+        generationId,
+        phase: "follow-up-edit",
+        deadlineAt,
+        signal,
+        callBudget,
+      }));
+    } catch (error) {
+      if (error?.code !== "INCOMPLETE_PROVIDER_RESPONSE" || error.providerErrorCategory !== "token_limit") throw error;
+      console.warn("Follow-up edit response hit the output limit; switching to bounded staged recovery:", JSON.stringify({
+        generationId,
+        stage: "follow-up-staged-recovery",
+        phase: "follow-up-edit",
+        maxFiles: stagedLimits.maxFiles,
+      }));
+      state.usedStagedGeneration = true;
+      payload = await runStaged();
+    }
+  } else if (state.usedStagedGeneration) {
     payload = await runStaged();
   } else {
     if (signal?.aborted) throw makeGenerationCancelledError({ generationId, phase: "initial-generation" });
@@ -10113,7 +10169,9 @@ async function generateProject(context, { continuation = null, generationId = ra
   let improvementIssues = [...validation.blockingIssues];
   let initialRequiredChecksPassed = improvementIssues.length === 0;
 
-  if (getVisualInspirationReferences(context).length) {
+  const shouldRunInspirationReview = !isFollowUp
+    || requiresBroaderVisualReferenceFollowUp(context.followUpInstruction, context);
+  if (shouldRunInspirationReview && getVisualInspirationReferences(context).length) {
     const reviewPayload = buildInspirationReviewPayload(context, validation.value.files, payload.designProfiles || [], model);
     if (reviewPayload) {
       if (usedStagedGeneration) downstreamReserve.activate?.("advisoryReview");
@@ -10204,7 +10262,7 @@ async function generateProject(context, { continuation = null, generationId = ra
           reason: round.stopReason,
         }, diagnosticSink);
       }
-      if (getVisualInspirationReferences(context).length) {
+      if (shouldRunInspirationReview && getVisualInspirationReferences(context).length) {
         const repairedReviewPayload = buildInspirationReviewPayload(context, validation.value.files, payload.designProfiles || [], model);
         if (repairedReviewPayload && (!usedStagedGeneration
           ? hasProviderBudget(generationDeadline, PROVIDER_MAX_ATTEMPTS, STAGED_LOCAL_PHASE_RESERVE_MS)

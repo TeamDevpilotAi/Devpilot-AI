@@ -27,6 +27,23 @@ const shadowPresets = [
 ]
 
 function unwrap(data) { return data?.project || data?.data?.project || data?.data || null }
+function generatedFileSavePayload(nextFiles = [], savedFiles = []) {
+  const savedByPath = new Map(savedFiles.map((file) => [file.path, file]))
+  const nextByPath = new Map(nextFiles.map((file) => [file.path, file]))
+  const samePaths = nextFiles.length === savedFiles.length
+    && savedFiles.every((file) => nextByPath.has(file.path))
+  if (!samePaths) return { generatedFiles: nextFiles }
+  const updates = nextFiles
+    .filter((file) => {
+      const saved = savedByPath.get(file.path)
+      return !saved || file.content !== saved.content || file.language !== saved.language
+    })
+    .map(({ path: filePath, content, language }) => ({ path: filePath, content, language }))
+  return updates.length ? { generatedFileUpdates: updates } : {}
+}
+function hasGeneratedFileChanges(nextFiles = [], savedFiles = []) {
+  return Object.keys(generatedFileSavePayload(nextFiles, savedFiles)).length > 0
+}
 function normalizeDesignState(value) {
   if (value && typeof value === 'object' && value.pages && typeof value.pages === 'object') return value
   if (value && typeof value === 'object' && Object.keys(value).length) return { pages: { '/': { elements: value } } }
@@ -95,7 +112,7 @@ export default function EditPage({ user }) {
     return () => { active = false }
   }, [])
 
-  const sourceDirty = technical && JSON.stringify(files) !== JSON.stringify(project?.generatedFiles || [])
+  const sourceDirty = technical && hasGeneratedFileChanges(files, project?.generatedFiles || [])
   const dirty = Boolean(project && (JSON.stringify(design) !== JSON.stringify(project.editorDesign || {}) || sourceDirty))
   const currentPage = design.pages?.[currentRoute.pathname] || { elements: {} }
   const currentPageElements = currentPage.elements || {}
@@ -260,7 +277,8 @@ export default function EditPage({ user }) {
     if (!project) return false
     setSaving(true); setStatus(''); setError('')
     try {
-      const result = await updateProjectEditor(project._id || project.id, { editorDesign: design, ...(technical ? { generatedFiles: files } : {}) })
+      const sourceChanges = technical ? generatedFileSavePayload(files, project.generatedFiles || []) : {}
+      const result = await updateProjectEditor(project._id || project.id, { editorDesign: design, ...sourceChanges })
       const saved = unwrap(result)
       const editorDesign = normalizeDesignState(saved.editorDesign)
       setProject({ ...saved, editorDesign }); setFiles(saved.generatedFiles || files); setDesign(editorDesign); setStatus('Saved'); return true
@@ -347,7 +365,7 @@ export default function EditPage({ user }) {
         {visualEditing && <div className="flex rounded-lg border border-[#dfe2e0] bg-[#f7f8f7] p-1">{['Desktop','Tablet','Mobile'].map((size) => <DeviceButton key={size} name={size} active={viewport === size} onClick={() => setViewport(size)} />)}</div>}
         {visualEditing && <button type="button" onClick={undo} disabled={!history.length} className="rounded-md border border-[#dfe2e0] px-3 py-2 text-xs disabled:opacity-40">Undo</button>}
         {visualEditing && <button type="button" onClick={redo} disabled={!future.length} className="rounded-md border border-[#dfe2e0] px-3 py-2 text-xs disabled:opacity-40">Redo</button>}
-        {visualEditing && <span className={`text-xs ${status === 'Save failed' ? 'text-red-600' : 'text-[#676d69]'}`} role="status">{dirty ? 'Unsaved changes' : status || 'Saved'}</span>}
+        {visualEditing && <span className={`text-xs ${status === 'Save failed' ? 'text-red-600' : 'text-[#676d69]'}`} role="status">{status === 'Save failed' ? status : dirty ? 'Unsaved changes' : status || 'Saved'}</span>}
         <Link to={`/projects/${encodeURIComponent(project._id || project.id)}/export?path=${encodeURIComponent(generatedRouteToString(currentRoute))}`} onClick={handleExportNavigation} className="rounded-md border border-[#dfe2e0] px-3 py-2 text-xs font-semibold text-[#171918] hover:bg-[#f7f8f7]">Export</Link>
         {visualEditing && <button type="button" onClick={save} disabled={!dirty || saving} className="rounded-md bg-[#171918] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">{saving ? 'Saving…' : 'Save Changes'}</button>}
       </div>

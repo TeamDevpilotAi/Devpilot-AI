@@ -61,7 +61,7 @@ const requireDatabase = async (req, res, next) => {
 
 app.use(cors(corsOptions));
 app.use((req, res, next) => {
-  express.json()(req, res, (error) => {
+  express.json({ limit: "2mb" })(req, res, (error) => {
     if (error && /^\/api\/auth\/(forgot-password|verify-password-reset-otp|reset-password)\/?$/.test(req.path)) {
       return res.status(error.status === 413 ? 413 : 400).json({
         success: false,

@@ -544,11 +544,16 @@ const updateEditor = async (req, res) => {
     if (!project) return res.status(404).json({ success: false, message: "Project not found." });
     if (project.generationStatus !== "completed") return res.status(409).json({ success: false, message: "Only completed projects can be edited." });
     const body = req.body || {};
-    if (Object.keys(body).some((key) => !["editorDesign", "generatedFiles"].includes(key))) {
+    if (Object.keys(body).some((key) => !["editorDesign", "generatedFiles", "generatedFileUpdates"].includes(key))) {
       return res.status(400).json({ success: false, message: "Unsupported editor update." });
     }
     const hasVisualChanges = Object.prototype.hasOwnProperty.call(body, "editorDesign");
-    const hasSourceChanges = Object.prototype.hasOwnProperty.call(body, "generatedFiles");
+    const hasCompleteSourceChanges = Object.prototype.hasOwnProperty.call(body, "generatedFiles");
+    const hasPartialSourceChanges = Object.prototype.hasOwnProperty.call(body, "generatedFileUpdates");
+    const hasSourceChanges = hasCompleteSourceChanges || hasPartialSourceChanges;
+    if (hasCompleteSourceChanges && hasPartialSourceChanges) {
+      return res.status(400).json({ success: false, message: "Send either full generated files or file updates, not both." });
+    }
     let editorUser;
     if (hasVisualChanges || hasSourceChanges) {
       editorUser = await User.findById(req.userId).select("userType");
@@ -603,17 +608,25 @@ const updateEditor = async (req, res) => {
       }
       project.editorDesign = design;
     }
-    if (hasSourceChanges) {
-      if (!Array.isArray(body.generatedFiles) || body.generatedFiles.length > 300) return res.status(400).json({ success: false, message: "Invalid generated files." });
+    if (hasCompleteSourceChanges || hasPartialSourceChanges) {
+      const requestedFiles = hasCompleteSourceChanges ? body.generatedFiles : body.generatedFileUpdates;
+      if (!Array.isArray(requestedFiles) || requestedFiles.length > 300) return res.status(400).json({ success: false, message: "Invalid generated files." });
       const paths = new Set();
-      const files = body.generatedFiles.map((file) => {
+      const files = requestedFiles.map((file) => {
         const pathCheck = validateGeneratedPath(file?.path);
         if (!file || !pathCheck.valid || typeof file.content !== "string" || file.content.length > 1000000 || typeof file.language !== "string" || file.language.length > 40) throw new Error("Invalid file path, content, or language.");
         paths.add(pathCheck.normalizedPath);
         return { path: pathCheck.normalizedPath, content: file.content, language: file.language };
       });
       if (paths.size !== files.length) return res.status(400).json({ success: false, message: "Duplicate file paths are not allowed." });
-      project.generatedFiles = files;
+      if (hasCompleteSourceChanges) {
+        project.generatedFiles = files;
+      } else {
+        const mergedFiles = new Map((project.generatedFiles || []).map((file) => [file.path, file]));
+        files.forEach((file) => mergedFiles.set(file.path, file));
+        if (mergedFiles.size > 300) return res.status(400).json({ success: false, message: "Too many generated files." });
+        project.generatedFiles = [...mergedFiles.values()];
+      }
     }
     await project.save();
     return res.json({ success: true, project });

@@ -1,0 +1,25 @@
+# Keep local credentials out of deployments.
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Local runtime state and build artifacts.
+.git/
+.vercel/
+node_modules/
+**/node_modules/
+data/
+**/data/
+dist/
+dist-ssr/
+frontend/dist/
+
+# Local logs, databases, installers, and shortcuts.
+*.log
+*.pid
+*.err
+*.exe
+*.zip
+*.lnk
+*.bat

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getProjectGenerationRuns } from '../../services/projectService'
 import { hashGeneratedFiles, selectBrowserVerificationState, verificationStatusLabel } from '../../services/browserVerification'
+import { getProjectPreviewFiles } from '../../services/previewProjectState'
 
 const REFRESH_INTERVAL_MS = 5000
 
@@ -55,7 +56,7 @@ export default function BrowserVerificationStatus({ project }) {
     if (!projectId) return
     try {
       const [currentHash, response] = await Promise.all([
-        hashGeneratedFiles(project?.generatedFiles),
+        hashGeneratedFiles(getProjectPreviewFiles(project)),
         getProjectGenerationRuns(projectId),
       ])
       setState(selectBrowserVerificationState({ project, runs: response?.runs, currentHash }))

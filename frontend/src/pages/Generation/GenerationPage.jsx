@@ -5,6 +5,7 @@ import { generateProject, getProject } from '../../services/projectService'
 import { useProjectGenerationProgress } from '../../hooks/useProjectGenerationProgress'
 import { generationPageStyles as styles } from './GenerationPage.styles'
 import { getGenerateActionState } from './generationActionState'
+import { getProjectDisplayStatus, getProjectPreviewFiles, hasProjectFrontend } from '../../services/previewProjectState'
 
 const EASE = [0.16, 1, 0.3, 1]
 const PROJECT_ID_KEY = 'devpilot-current-project-id'
@@ -16,6 +17,7 @@ const STATUS_LABELS = {
   generating: 'Generating',
   completed: 'Completed',
   failed: 'Failed',
+  'frontend-ready': 'Frontend ready',
 }
 
 const STATUS_CLASSES = {
@@ -24,6 +26,7 @@ const STATUS_CLASSES = {
   generating: styles.statusGenerating,
   completed: styles.statusCompleted,
   failed: styles.statusFailed,
+  'frontend-ready': styles.statusReady,
 }
 
 function toList(value) {
@@ -84,29 +87,22 @@ export default function GenerationPage() {
     reconciledTerminalStatusRef.current = reconciliationKey
 
     let isCurrent = true
-    setIsSubmitting(false)
-    setBatchProgress('')
     const terminalError = typeof liveProgress.generationError === 'string' && liveProgress.generationError.trim()
       ? liveProgress.generationError
       : 'Generation failed. Please review the project status and try again.'
-    setGenerationError(terminalStatus === 'failed' ? terminalError : '')
-    if (terminalStatus === 'failed') {
+    function reconcile(terminalProject) {
+      if (!isCurrent) return
+      setIsSubmitting(false)
+      setBatchProgress('')
+      setGenerationError(terminalStatus === 'failed' ? terminalError : '')
       setProject((current) => current && current._id === projectId
-        ? { ...current, generationStatus: 'failed', generationError: terminalError }
+        ? terminalProject || { ...current, generationStatus: terminalStatus, generationError: terminalStatus === 'failed' ? terminalError : '' }
         : current)
-      return () => { isCurrent = false }
     }
 
     getProject(projectId)
-      .then((data) => {
-        const terminalProject = getProjectFromResponse(data)
-        if (isCurrent && terminalProject) setProject(terminalProject)
-      })
-      .catch(() => {
-        if (isCurrent) setProject((current) => current && current._id === projectId
-          ? { ...current, generationStatus: 'completed', generationError: '' }
-          : current)
-      })
+      .then((data) => reconcile(getProjectFromResponse(data)))
+      .catch(() => reconcile(null))
     return () => { isCurrent = false }
   }, [liveProgress, project?.generationStatus, projectId])
 
@@ -157,6 +153,10 @@ export default function GenerationPage() {
       const message = error?.message || 'Project generation failed. Please try again.'
       setGenerationError(error?.requestId ? `${message} (Reference: ${error.requestId})` : message)
       setProject((current) => current ? { ...current, generationStatus: 'failed' } : current)
+      try {
+        const savedProject = getProjectFromResponse(await getProject(projectId))
+        if (savedProject) setProject(savedProject)
+      } catch { /* Keep the saved frontend and the attempt's diagnostic if refresh is unavailable. */ }
     } finally {
       setBatchProgress('')
       setIsSubmitting(false)
@@ -291,8 +291,9 @@ function ProjectReview({ project, inspirationManifest, shouldReduceMotion, gener
   const requirements = project?.requirements || {}
   const status = project?.generationStatus || 'draft'
   const inspirations = toList(project?.inspirations)
-  const generatedFiles = toList(project?.generatedFiles)
-  const hasCompletedOutput = status === 'completed' && generatedFiles.length > 0
+  const generatedFiles = getProjectPreviewFiles(project)
+  const hasFrontendOutput = hasProjectFrontend(project)
+  const displayStatus = getProjectDisplayStatus(project)
   const notes = hasText(requirements.notes) ? requirements.notes.trim() : ''
 
   return (
@@ -306,8 +307,9 @@ function ProjectReview({ project, inspirationManifest, shouldReduceMotion, gener
         </div>
         <GenerationActionPanel
           status={status}
+          displayStatus={displayStatus}
           generatedFileCount={generatedFiles.length}
-          hasCompletedOutput={hasCompletedOutput}
+          hasFrontendOutput={hasFrontendOutput}
           shouldReduceMotion={shouldReduceMotion}
           generationError={generationError || project?.generationError}
           generationProgress={generationProgress}
@@ -316,7 +318,7 @@ function ProjectReview({ project, inspirationManifest, shouldReduceMotion, gener
           onPreview={onPreview}
         />
       </div>
-      {hasCompletedOutput && <GeneratedFiles files={generatedFiles} />}
+      {hasFrontendOutput && <GeneratedFiles files={generatedFiles} />}
     </>
   )
 }
@@ -425,7 +427,7 @@ function InspirationReference({ item, metadata }) {
   )
 }
 
-function GenerationActionPanel({ status, generatedFileCount, hasCompletedOutput, shouldReduceMotion, generationError, generationProgress, isSubmitting, onGenerate, onPreview }) {
+function GenerationActionPanel({ status, displayStatus, generatedFileCount, hasFrontendOutput, shouldReduceMotion, generationError, generationProgress, isSubmitting, onGenerate, onPreview }) {
   const generateAction = getGenerateActionState(status, isSubmitting)
   const content = {
     draft: {
@@ -440,11 +442,17 @@ function GenerationActionPanel({ status, generatedFileCount, hasCompletedOutput,
       title: 'Generating your project…',
       copy: 'DevPilot is preparing the project files. This may take a moment.',
     },
+    'frontend-ready': {
+      title: 'Your frontend is ready',
+      copy: status === 'generating'
+        ? 'You can open the frontend preview while final checks continue.'
+        : 'Your frontend is available to preview and edit. Some final checks still need attention.',
+    },
     failed: {
       title: 'Generation didn’t complete',
       copy: 'Your project information is still saved. You can retry generation or edit the setup.',
     },
-    completed: hasCompletedOutput ? {
+    completed: hasFrontendOutput ? {
       title: 'Generation completed',
       copy: `${generatedFileCount} generated ${generatedFileCount === 1 ? 'file is' : 'files are'} saved. Project workspace tooling will become available when it is connected.`,
     } : {
@@ -452,7 +460,7 @@ function GenerationActionPanel({ status, generatedFileCount, hasCompletedOutput,
       copy: 'This project reports completion, but no generated files are available to inspect yet.',
     },
   }
-  const state = content[status] || {
+  const state = content[displayStatus] || {
     title: 'Project status unavailable',
     copy: 'This project has an unrecognized generation status. Review the saved setup or return to your projects.',
   }
@@ -461,12 +469,14 @@ function GenerationActionPanel({ status, generatedFileCount, hasCompletedOutput,
     <aside className={styles.actionPanel} aria-labelledby="generation-action-title">
       <div className={styles.actionHeader}>
         <p className={styles.actionEyebrow}>Generation status</p>
-        <StatusBadge status={status} />
+        <StatusBadge status={displayStatus} />
       </div>
       <h2 id="generation-action-title" className={styles.actionTitle}>{state.title}</h2>
       <p className={styles.actionCopy}>{state.copy}</p>
-      {generationError && <p role="alert" className={styles.errorMessage}>{generationError}</p>}
-      {hasCompletedOutput && (
+      {generationError && (hasFrontendOutput
+        ? <details className="mt-4 rounded-dp-control border border-dp-border bg-dp-page px-3 py-2 text-xs text-dp-muted"><summary className="cursor-pointer font-semibold">Validation details</summary><p className="mt-2 whitespace-pre-wrap leading-5">{generationError}</p></details>
+        : <p role="alert" className={styles.errorMessage}>{generationError}</p>)}
+      {hasFrontendOutput && (
         <button type="button" className={styles.previewProjectButton} onClick={onPreview} aria-label="Preview Project">
           Preview Project
         </button>
@@ -496,7 +506,7 @@ function GenerationActionPanel({ status, generatedFileCount, hasCompletedOutput,
           <Link to="/inspiration" className={styles.secondaryActionLink}>Edit Inspirations</Link>
         </div>
       )}
-      {status === 'completed' && !hasCompletedOutput && (
+      {status === 'completed' && !hasFrontendOutput && (
         <div className={styles.actionLinks}>
           <Link to="/requirements" className={styles.secondaryActionLink}>Edit Requirements</Link>
           <Link to="/inspiration" className={styles.secondaryActionLink}>Edit Inspirations</Link>
@@ -510,7 +520,7 @@ function GenerationActionPanel({ status, generatedFileCount, hasCompletedOutput,
 function GeneratedFiles({ files }) {
   return (
     <section className={styles.panel} aria-labelledby="generated-files-title">
-      <SectionHeading id="generated-files-title" title="Generated Files" description="Validated project files saved with this project." />
+      <SectionHeading id="generated-files-title" title="Generated Files" description="The latest frontend preview files saved with this project." />
       <ul className={styles.summaryList}>
         {files.map((file) => <li key={file.path}>{file.path}</li>)}
       </ul>

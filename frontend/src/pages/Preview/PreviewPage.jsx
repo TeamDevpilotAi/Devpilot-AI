@@ -1,10 +1,10 @@
 import { motion, useReducedMotion } from 'motion/react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { getProject } from '../../services/projectService'
 import { useCurrentUser } from '../../services/authService'
 import { generatedRouteToString, normalizeGeneratedRoute, readGeneratedRoute } from '../../services/generatedRoute'
-import { getPreviewProjectFromResponse, PREVIEW_PROJECT_ID_KEY, resolvePreviewProjectId } from '../../services/previewProjectState'
+import { getPreviewProjectFromResponse, getProjectPreviewFiles, getProjectPreviewNotice, getProjectStatusLabel, PREVIEW_PROJECT_ID_KEY, resolvePreviewProjectId } from '../../services/previewProjectState'
 import GeneratedAppPreview from './GeneratedAppPreview'
 import BrowserVerificationStatus from './BrowserVerificationStatus'
 import { previewPageStyles as styles } from './PreviewPage.styles'
@@ -60,7 +60,7 @@ export default function PreviewPage() {
       const loadedProject = getPreviewProjectFromResponse(data)
       if (!loadedProject) throw new Error('The saved project could not be found.')
       if (!isCurrent) return
-        const files = Array.isArray(loadedProject.generatedFiles) ? loadedProject.generatedFiles : []
+        const files = getProjectPreviewFiles(loadedProject)
         const preferredFile = files.find((file) => /(?:^|\/)src\/App\.(?:jsx|tsx)$/i.test(file?.path || '')) || files[0]
         setProject(loadedProject)
         setSelectedPath(preferredFile?.path || '')
@@ -84,9 +84,10 @@ export default function PreviewPage() {
     setSearchParams((params) => { params.set('path', generatedRouteToString(nextRoute)); return params }, { replace: true })
   }
 
-  const files = Array.isArray(project?.generatedFiles) ? project.generatedFiles : []
+  const files = useMemo(() => getProjectPreviewFiles(project), [project])
   const selectedFile = files.find((file) => file?.path === selectedPath) || null
-  const isGenerated = project?.generationStatus === 'completed' && files.length > 0
+  const hasPreviewOutput = files.length > 0
+  const previewNotice = getProjectPreviewNotice(project)
 
   if (loadState === 'loading') {
     return (
@@ -113,7 +114,7 @@ export default function PreviewPage() {
     )
   }
 
-  if (!isGenerated) {
+  if (!hasPreviewOutput) {
     return (
       <main className={styles.page}>
       <WorkspaceHeader project={project} canEdit={false} activeView={activeView} onViewChange={setActiveView} />
@@ -137,6 +138,7 @@ export default function PreviewPage() {
       transition={{ duration: shouldReduceMotion ? 0 : 0.24, ease: [0.16, 1, 0.3, 1] }}
     >
       <WorkspaceHeader project={project} canEdit persona={user?.userType} activeView={activeView} onViewChange={setActiveView} currentRoute={currentRoute} />
+      {previewNotice && <p role="status" className="m-0 border-b border-dp-border bg-dp-page px-4 py-3 text-xs text-dp-muted">{previewNotice}</p>}
       <BrowserVerificationStatus project={project} />
       <section className={styles.workspace} aria-label="Generated project workspace">
         <aside className={styles.fileRail} aria-label="Generated files">
@@ -174,7 +176,7 @@ export default function PreviewPage() {
 
 function WorkspaceHeader({ project, canEdit, persona, activeView, onViewChange, currentRoute }) {
   const status = project?.generationStatus || 'unknown'
-  const statusLabel = status === 'completed' ? 'Generation completed' : status.charAt(0).toUpperCase() + status.slice(1)
+  const statusLabel = getProjectStatusLabel(project)
   const projectId = project?._id || project?.id
   const exportUrl = projectId
     ? `/projects/${encodeURIComponent(projectId)}/export?path=${encodeURIComponent(generatedRouteToString(currentRoute || { pathname: '/' }))}`

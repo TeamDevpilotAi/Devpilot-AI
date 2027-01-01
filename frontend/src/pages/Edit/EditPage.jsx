@@ -5,6 +5,7 @@ import GeneratedAppPreview from '../Preview/GeneratedAppPreview'
 import { getProject, getProjectConversation, moveProjectLayout, sendProjectFollowUp, updateProjectEditor } from '../../services/projectService'
 import { generatedRouteToString, normalizeGeneratedRoute, readGeneratedRoute } from '../../services/generatedRoute'
 import { getPersonaCapabilities } from '../../utils/personaCapabilities'
+import { canEditProjectPreview, getProjectPreviewFiles, getProjectPreviewNotice } from '../../services/previewProjectState'
 
 const PROJECT_ID_KEY = 'devpilot-current-project-id'
 const field = 'w-full rounded-md border border-[#dfe2e0] bg-white px-2.5 py-2 text-xs text-[#171918] outline-none focus:ring-2 focus:ring-[#6d5dfc]'
@@ -101,7 +102,7 @@ export default function EditPage({ user }) {
       if (!active) return
       const loaded = unwrap(response)
       if (!loaded) throw new Error('Project not found.')
-      const generatedFiles = Array.isArray(loaded.generatedFiles) ? loaded.generatedFiles : []
+      const generatedFiles = getProjectPreviewFiles(loaded)
       const preferred = generatedFiles.find((file) => /(?:^|\/)src\/App\.(jsx|tsx)$/i.test(file.path)) || generatedFiles[0]
       const editorDesign = normalizeDesignState(loaded.editorDesign)
       setProject({ ...loaded, editorDesign }); setFiles(generatedFiles); setDesign(editorDesign); setPath(preferred?.path || ''); setCode(preferred?.content || '')
@@ -112,7 +113,10 @@ export default function EditPage({ user }) {
     return () => { active = false }
   }, [])
 
-  const sourceDirty = technical && hasGeneratedFileChanges(files, project?.generatedFiles || [])
+  const editingAvailable = canEditProjectPreview(project) && !sendingFollowUp
+  const sourceEditing = technical && editingAvailable
+  const previewNotice = getProjectPreviewNotice(project)
+  const sourceDirty = sourceEditing && hasGeneratedFileChanges(files, getProjectPreviewFiles(project))
   const dirty = Boolean(project && (JSON.stringify(design) !== JSON.stringify(project.editorDesign || {}) || sourceDirty))
   const currentPage = design.pages?.[currentRoute.pathname] || { elements: {} }
   const currentPageElements = currentPage.elements || {}
@@ -127,6 +131,7 @@ export default function EditPage({ user }) {
     setSearchParams((params) => { params.set('path', generatedRouteToString(nextRoute)); return params }, { replace: true })
   }
   async function handleElementMessage(element, type) {
+    if (!editingAvailable) return
     if (['ELEMENT_SELECTED', 'ELEMENT_TEXT_EDIT_STARTED', 'ELEMENT_TEXT_EDIT_COMMITTED', 'ELEMENT_TEXT_EDIT_CANCELLED'].includes(type)) setSelected(element)
     if (type === 'ELEMENT_SELECTION_CLEARED') setSelected(null)
     if (type === 'ELEMENT_TEXT_EDIT_COMMITTED' && typeof element?.content === 'string') updateContentAtPath(element.path, element.content)
@@ -138,7 +143,7 @@ export default function EditPage({ user }) {
         setHistory((items) => [...items.slice(-39), { design, files, layoutAction }])
         setFuture([])
         const nextDesign = normalizeDesignState(saved.editorDesign)
-        setProject({ ...saved, editorDesign: nextDesign }); setFiles(saved.generatedFiles || files); setDesign(nextDesign)
+        setProject({ ...saved, editorDesign: nextDesign }); setFiles(getProjectPreviewFiles(saved)); setDesign(nextDesign)
         setLayoutAction({ type: 'move', transaction: element.layoutTransaction }); setSelected(element); setStatus('Moved')
       } catch (moveError) { setError(moveError.message || 'Could not move the element.'); setStatus('Move failed') }
       finally { setLayoutMoving(false) }
@@ -212,7 +217,7 @@ export default function EditPage({ user }) {
       }
       setHistory((items) => [...items.slice(-39), { design, files, layoutAction }]); setFuture([])
       const nextDesign = normalizeDesignState(saved.editorDesign)
-      setProject({ ...saved, editorDesign: nextDesign }); setFiles(saved.generatedFiles || files); setDesign(nextDesign); setLayoutAction(null); setSelected(null); setStatus('Layout reset')
+      setProject({ ...saved, editorDesign: nextDesign }); setFiles(getProjectPreviewFiles(saved)); setDesign(nextDesign); setLayoutAction(null); setSelected(null); setStatus('Layout reset')
     } catch (resetError) { setError(resetError.message || 'Could not reset the layout.'); setStatus('Reset failed') }
     finally { setLayoutMoving(false) }
   }
@@ -244,7 +249,7 @@ export default function EditPage({ user }) {
         const saved = unwrap(await moveProjectLayout(project?._id || project?.id, currentRoute.pathname, inverse))
         setFuture((items) => [{ design, files, layoutAction }, ...items]); setHistory((items) => items.slice(0, -1))
         const nextDesign = normalizeDesignState(saved.editorDesign)
-        setProject({ ...saved, editorDesign: nextDesign }); setFiles(saved.generatedFiles || previous.files); setDesign(nextDesign); setLayoutAction(previous.layoutAction || null); setSelected(null)
+        setProject({ ...saved, editorDesign: nextDesign }); setFiles(getProjectPreviewFiles(saved)); setDesign(nextDesign); setLayoutAction(previous.layoutAction || null); setSelected(null)
       } catch (undoError) { setError(undoError.message || 'Could not undo the layout move.') }
       finally { setLayoutMoving(false) }
       return
@@ -260,7 +265,7 @@ export default function EditPage({ user }) {
         const saved = unwrap(await moveProjectLayout(project?._id || project?.id, currentRoute.pathname, next.layoutAction.transaction))
         setHistory((items) => [...items, { design, files, layoutAction }]); setFuture((items) => items.slice(1))
         const nextDesign = normalizeDesignState(saved.editorDesign)
-        setProject({ ...saved, editorDesign: nextDesign }); setFiles(saved.generatedFiles || next.files); setDesign(nextDesign); setLayoutAction(next.layoutAction); setSelected(null)
+        setProject({ ...saved, editorDesign: nextDesign }); setFiles(getProjectPreviewFiles(saved)); setDesign(nextDesign); setLayoutAction(next.layoutAction); setSelected(null)
       } catch (redoError) { setError(redoError.message || 'Could not redo the layout move.') }
       finally { setLayoutMoving(false) }
       return
@@ -274,14 +279,14 @@ export default function EditPage({ user }) {
     if (dirty && !window.confirm('You have unsaved changes. Leave this page and discard them?')) event.preventDefault()
   }
   async function save() {
-    if (!project) return false
+    if (!project || !editingAvailable) return false
     setSaving(true); setStatus(''); setError('')
     try {
-      const sourceChanges = technical ? generatedFileSavePayload(files, project.generatedFiles || []) : {}
+      const sourceChanges = sourceEditing ? generatedFileSavePayload(files, getProjectPreviewFiles(project)) : {}
       const result = await updateProjectEditor(project._id || project.id, { editorDesign: design, ...sourceChanges })
       const saved = unwrap(result)
       const editorDesign = normalizeDesignState(saved.editorDesign)
-      setProject({ ...saved, editorDesign }); setFiles(saved.generatedFiles || files); setDesign(editorDesign); setStatus('Saved'); return true
+      setProject({ ...saved, editorDesign }); setFiles(getProjectPreviewFiles(saved)); setDesign(editorDesign); setStatus('Saved'); return true
     } catch (saveError) { setError(saveError.message || 'Save failed'); setStatus('Save failed'); return false }
     finally { setSaving(false) }
   }
@@ -304,8 +309,9 @@ export default function EditPage({ user }) {
       const updated = unwrap(result)
       if (updated) {
         setProject({ ...updated, editorDesign: normalizeDesignState(updated.editorDesign) })
-        setFiles(Array.isArray(updated.generatedFiles) ? updated.generatedFiles : [])
-        const preferred = (updated.generatedFiles || []).find((file) => /(?:^|\/)src\/App\.(jsx|tsx)$/i.test(file.path)) || updated.generatedFiles?.[0]
+        const updatedFiles = getProjectPreviewFiles(updated)
+        setFiles(updatedFiles)
+        const preferred = updatedFiles.find((file) => /(?:^|\/)src\/App\.(jsx|tsx)$/i.test(file.path)) || updatedFiles[0]
         setPath(preferred?.path || '')
         setCode(preferred?.content || '')
       }
@@ -367,12 +373,13 @@ export default function EditPage({ user }) {
         {visualEditing && <button type="button" onClick={redo} disabled={!future.length} className="rounded-md border border-[#dfe2e0] px-3 py-2 text-xs disabled:opacity-40">Redo</button>}
         {visualEditing && <span className={`text-xs ${status === 'Save failed' ? 'text-red-600' : 'text-[#676d69]'}`} role="status">{status === 'Save failed' ? status : dirty ? 'Unsaved changes' : status || 'Saved'}</span>}
         <Link to={`/projects/${encodeURIComponent(project._id || project.id)}/export?path=${encodeURIComponent(generatedRouteToString(currentRoute))}`} onClick={handleExportNavigation} className="rounded-md border border-[#dfe2e0] px-3 py-2 text-xs font-semibold text-[#171918] hover:bg-[#f7f8f7]">Export</Link>
-        {visualEditing && <button type="button" onClick={save} disabled={!dirty || saving} className="rounded-md bg-[#171918] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">{saving ? 'Saving…' : 'Save Changes'}</button>}
+        {visualEditing && <button type="button" onClick={save} disabled={!editingAvailable || !dirty || saving} className="rounded-md bg-[#171918] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">{saving ? 'Saving…' : 'Save Changes'}</button>}
       </div>
     </header>
 
     <section className="border-b border-[#dfe2e0] bg-white px-4 py-3 sm:px-6" aria-label="AI project changes">
       <div className="mx-auto max-w-5xl">
+        {previewNotice && <p role="status" className="m-0 mb-3 text-xs text-[#676d69]">{previewNotice}</p>}
         <div className="mb-2 flex items-center justify-between gap-3"><div><h2 className="text-sm font-bold">AI project changes</h2><p className="text-xs text-[#737975]">Describe a change in plain language. Your existing project and this conversation are preserved.</p></div>{followUpStatus && <span className={`text-xs ${followUpStatus.includes('failed') ? 'text-red-600' : 'text-[#237a4b]'}`} role="status">{followUpStatus}</span>}</div>
         {conversation.length > 0 && <div className="mb-3 max-h-36 space-y-2 overflow-auto rounded-lg border border-[#e8eae8] bg-[#f7f8f7] p-2">{conversation.map((message, index) => <div key={message._id || message._localId || `${message.role}-${index}`} className={`rounded-md px-3 py-2 text-xs ${message.role === 'user' ? 'ml-8 bg-white' : 'mr-8 bg-[#eef0ff]'}`}><div className="flex items-center justify-between gap-2"><span className="font-semibold">{message.role === 'user' ? 'You' : 'DevPilot AI'}</span>{message.status === 'pending' && <span className="text-[#737975]">Sending…</span>}{message.status === 'failed' && <span className="text-red-600">Failed</span>}</div><p className="mt-1 whitespace-pre-wrap text-[#555b57]">{message.content}</p>{message.status === 'failed' && <p className="mt-1 text-red-600">This request failed; your existing files were kept.</p>}</div>)}</div>}
         <form onSubmit={sendFollowUp} className="flex flex-col gap-2 sm:flex-row"><input className={`${field} flex-1`} value={followUp} onChange={(event) => setFollowUp(event.target.value)} placeholder="e.g. Make the buttons rounded and improve the hero spacing" maxLength={12000} disabled={sendingFollowUp} aria-label="AI change instruction" /><button type="submit" disabled={sendingFollowUp || !followUp.trim()} className="rounded-md bg-[#171918] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">{sendingFollowUp ? 'Applying…' : 'Apply AI change'}</button></form>
@@ -383,12 +390,12 @@ export default function EditPage({ user }) {
     <div className={`grid min-h-0 grid-cols-1 ${mode === 'code' && technical ? 'lg:grid-cols-[230px_minmax(0,1fr)]' : 'lg:grid-cols-[minmax(0,1fr)_320px]'}`}>
       {mode === 'code' || !visualEditing ? <>
         <aside className="max-h-48 overflow-auto border-b border-[#dfe2e0] bg-white p-3 lg:max-h-none lg:border-b-0 lg:border-r" aria-label="Generated project files"><h2 className="mb-3 px-2 text-[11px] font-bold uppercase tracking-widest text-[#737975]">Generated source</h2>{files.map((file) => <button key={file.path} type="button" onClick={() => selectFile(file.path)} aria-current={path === file.path ? 'true' : undefined} className={`mb-1 block w-full truncate rounded-md px-2 py-2 text-left text-xs ${path === file.path ? 'bg-[#171918] text-white' : 'hover:bg-[#f1f2f1]'}`}>{file.path}</button>)}</aside>
-        <main className="grid min-h-[500px] min-w-0 grid-rows-[auto_1fr] p-3 sm:p-5"><div className="mb-3 flex items-center justify-between rounded-lg border border-[#dfe2e0] bg-white px-3 py-2"><span className="truncate font-mono text-xs">{path || 'Select a generated file'}</span><span className="text-[10px] uppercase text-[#737975]">Generated source · {technical ? 'Editable' : 'Read-only'} · {editorLanguage(path)}</span></div><div className="min-h-[460px] overflow-hidden rounded-xl border border-[#303030] bg-[#1e1e1e]"><Editor height="min(72vh, 820px)" path={path} language={editorLanguage(path)} value={code} onChange={(value) => { if (!technical) return; const content = value ?? ''; setCode(content); setFiles((items) => items.map((file) => file.path === path ? { ...file, content } : file)); setStatus('') }} theme="vs-dark" options={{ automaticLayout:true,minimap:{enabled:false},lineNumbers:'on',fontSize:13,tabSize:2,wordWrap:'on',scrollBeyondLastLine:false,padding:{top:14,bottom:14},readOnly:!technical,ariaLabel:`${technical ? 'Code editor' : 'Generated source viewer'} for ${path}` }} /></div><p className="mt-2 text-xs text-[#737975]">{technical ? 'Visual customizations are saved separately as editor state; this view edits generated source files.' : 'Source viewing is read-only for this persona.'}</p></main>
+        <main className="grid min-h-[500px] min-w-0 grid-rows-[auto_1fr] p-3 sm:p-5"><div className="mb-3 flex items-center justify-between rounded-lg border border-[#dfe2e0] bg-white px-3 py-2"><span className="truncate font-mono text-xs">{path || 'Select a generated file'}</span><span className="text-[10px] uppercase text-[#737975]">Generated source · {sourceEditing ? 'Editable' : 'Read-only'} · {editorLanguage(path)}</span></div><div className="min-h-[460px] overflow-hidden rounded-xl border border-[#303030] bg-[#1e1e1e]"><Editor height="min(72vh, 820px)" path={path} language={editorLanguage(path)} value={code} onChange={(value) => { if (!sourceEditing) return; const content = value ?? ''; setCode(content); setFiles((items) => items.map((file) => file.path === path ? { ...file, content } : file)); setStatus('') }} theme="vs-dark" options={{ automaticLayout:true,minimap:{enabled:false},lineNumbers:'on',fontSize:13,tabSize:2,wordWrap:'on',scrollBeyondLastLine:false,padding:{top:14,bottom:14},readOnly:!sourceEditing,ariaLabel:`${sourceEditing ? 'Code editor' : 'Generated source viewer'} for ${path}` }} /></div><p className="mt-2 text-xs text-[#737975]">{sourceEditing ? 'Visual customizations are saved separately as editor state; this view edits generated source files.' : 'Source viewing is read-only while generation is active or your persona does not allow source editing.'}</p></main>
       </> : <>
-        <main className="grid min-h-[500px] min-w-0 grid-rows-[1fr_auto] p-3 sm:p-5"><div className="min-h-[460px] overflow-hidden rounded-xl border border-[#dfe2e0] bg-white shadow-sm"><GeneratedAppPreview files={files} mode="preview" editorEnabled design={currentPageElements} selectedElementId={selected?.elementId} onElementSelect={handleElementMessage} onNavigation={handleNavigation} initialRoute={currentRoute} deviceViewport={viewport} /></div><p className="mt-2 text-xs text-[#737975]">Live generated application · select an element to edit · changes remain in visual customization state</p></main>
+        <main className="grid min-h-[500px] min-w-0 grid-rows-[1fr_auto] p-3 sm:p-5"><div className="min-h-[460px] overflow-hidden rounded-xl border border-[#dfe2e0] bg-white shadow-sm"><GeneratedAppPreview files={files} mode="preview" editorEnabled={visualEditing && editingAvailable} design={currentPageElements} selectedElementId={selected?.elementId} onElementSelect={handleElementMessage} onNavigation={handleNavigation} initialRoute={currentRoute} deviceViewport={viewport} /></div><p className="mt-2 text-xs text-[#737975]">{editingAvailable ? 'Live generated application · select an element to edit · changes remain in visual customization state' : 'Saved preview · manual editing is paused while generation is active'}</p></main>
         <aside className="overflow-auto border-t border-[#dfe2e0] bg-white p-4 lg:border-l lg:border-t-0" aria-label="Element inspector">
           <div className="mb-4 border-b border-[#e8eae8] pb-3"><h2 className="text-sm font-bold">{selected ? 'Selected Element' : 'Inspector'}</h2>{selected && <><p className="mt-1 truncate font-mono text-[10px] text-[#737975]" title={selected.path}>{selected.tagName} · {selected.id ? `#${selected.id}` : selected.path}</p>{selected.rect && <p className="mt-1 font-mono text-[10px] text-[#737975]">x {Math.round(selected.rect.x)} · y {Math.round(selected.rect.y)} · {Math.round(selected.rect.width)} × {Math.round(selected.rect.height)} px</p>}</>}</div>
-          {!selected ? <p className="text-xs leading-5 text-[#737975]">Select an element to edit.</p> : <div className="grid gap-4">
+          {!selected ? <p className="text-xs leading-5 text-[#737975]">{editingAvailable ? 'Select an element to edit.' : 'Manual editing is paused while generation is active. Your saved preview remains available.'}</p> : <div className="grid gap-4">
             {textTags.has(selected.tagName) && <section><h3 className="mb-2 text-[10px] font-bold tracking-widest text-[#737975]">CONTENT</h3><label className="grid gap-1 text-xs">Text<input className={field} value={selectedOverride.content ?? selected.textPreview ?? ''} onChange={(event) => updateContent(event.target.value)} /></label></section>}
             {selected.isImage && <section className="grid gap-2"><h3 className="text-[10px] font-bold tracking-widest text-[#737975]">IMAGE</h3><label className="grid gap-1 text-xs">Image Source<input className={field} value={selectedOverride.image?.src ?? selected.src ?? ''} onChange={(event) => updateImage('src', event.target.value)} /></label><label className="grid gap-1 text-xs">Alt Text<input className={field} value={selectedOverride.image?.alt ?? selected.alt ?? ''} onChange={(event) => updateImage('alt', event.target.value)} /></label><label className="grid gap-1 text-xs">Object Fit<select className={field} value={currentStyles.objectFit || selected.computedStyles?.objectFit || 'cover'} onChange={(event) => updateStyle('objectFit', event.target.value)}>{['cover','contain','fill','none','scale-down'].map((value) => <option key={value}>{value}</option>)}</select></label></section>}
             {styleGroups.map(([group, properties]) => <details key={group} open className="border-t border-[#eef0ee] pt-3"><summary className="mb-2 cursor-pointer text-[10px] font-bold tracking-widest text-[#737975]">{group}</summary><div className="grid grid-cols-2 gap-2">{properties.map(([key,label,type]) => {

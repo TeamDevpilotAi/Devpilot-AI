@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { exportProject, getProject } from '../../services/projectService'
+import { getProjectStatusLabel } from '../../services/previewProjectState'
 
 function unwrap(data) { return data?.project || data?.data?.project || data?.data || null }
 
@@ -59,7 +60,7 @@ export default function ExportPage() {
     <header className="mt-7"><p className="text-xs font-bold uppercase tracking-[.18em] text-[#6d5dfc]">Project export</p><h1 className="mt-2 text-3xl font-semibold tracking-tight text-dp-black sm:text-4xl">{ready ? 'Your project is ready to export' : 'Export project'}</h1><p className="mt-3 max-w-2xl text-sm leading-6 text-dp-muted">Download the current saved version of your generated application and its project files.</p></header>
 
     <section className="mt-8 rounded-2xl border border-[#e4e6e4] bg-white p-5 shadow-sm sm:p-7" aria-label="Project summary">
-      <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs font-medium uppercase tracking-wider text-dp-muted">Project</p><h2 className="mt-1 text-xl font-semibold text-dp-black">{project.projectName || 'Untitled Project'}</h2></div><span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${ready ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>{status === 'completed' ? 'Generation completed' : status}</span></div>
+      <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs font-medium uppercase tracking-wider text-dp-muted">Project</p><h2 className="mt-1 text-xl font-semibold text-dp-black">{project.projectName || 'Untitled Project'}</h2></div><span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${ready ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>{getProjectStatusLabel(project)}</span></div>
       <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[['Files', files.length], ['Frontend', counts.frontend], ['Backend', counts.backend], ['Configuration', counts.config]].map(([label, value]) => <div key={label} className="rounded-xl bg-[#f6f7f6] p-4"><p className="text-xs text-dp-muted">{label}</p><p className="mt-1 text-lg font-semibold text-dp-black">{value}</p></div>)}
       </div>
@@ -71,7 +72,7 @@ export default function ExportPage() {
       <div className="mt-5 flex items-center justify-between rounded-xl border border-[#e8eae8] bg-[#fafbfa] px-4 py-3"><div><p className="text-sm font-semibold text-dp-black">ZIP archive</p><p className="mt-0.5 text-xs text-dp-muted">UTF-8 · complete project structure</p></div><span className="rounded-md bg-[#eeedff] px-2 py-1 text-xs font-bold text-[#5749dd]">ZIP</span></div>
       {ready && <ul className="mt-5 grid gap-2 text-sm text-[#454b47] sm:grid-cols-2">{['Generated frontend', 'Backend', 'Configuration files', 'Assets', 'Latest saved editor changes'].map((label) => <li key={label} className="flex items-center gap-2"><span className="font-bold text-emerald-600" aria-hidden="true">✓</span>{label}</li>)}</ul>}
       {!files.length && <p className="mt-5 rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="status">No saved project files are available to export yet.</p>}
-      {files.length > 0 && status !== 'completed' && <p className="mt-5 rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="status">Export will include the latest saved files. The current generation status is {status}.</p>}
+      {files.length > 0 && status !== 'completed' && <p className="mt-5 rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="status">Export will include the latest saved files. Final project checks still need review.</p>}
       {error && <p className="mt-5 rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{error}</p>}
       {downloaded && !error && <p className="mt-5 text-sm font-medium text-emerald-700" role="status">Project exported successfully. You can download it again.</p>}
       <button type="button" onClick={handleExport} disabled={!ready || exporting} className="mt-6 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#171918] px-5 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto">

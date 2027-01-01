@@ -465,7 +465,7 @@ export default function WorkspacePage({ isSidebarOpen = false, onSidebarToggle }
   const workspaceState = getWorkspaceGenerationState(project, generationSubmitting)
   const projectId = workspaceProjectId
   const hasPreviewOutput = hasWorkspacePreviewOutput(project, workspaceState)
-  const visibleGenerationError = getWorkspaceSourceFiles(project?.previewDraftFiles).length
+  const visibleGenerationError = hasPreviewOutput
     ? ''
     : (generationError || (project?.generationStatus === 'failed' ? project.generationError : ''))
   const previewFiles = useMemo(() => getWorkspacePreviewFiles(project), [project])

@@ -84,8 +84,8 @@ test('persisted follow-up terminal states are restored without misclassifying in
 
 test('workspace generation states distinguish in-progress, completed, failed, and setup projects', () => {
   assert.equal(getWorkspaceGenerationState({ generationStatus: 'generating' }), 'generating')
-  assert.equal(getWorkspaceGenerationState({ generationStatus: 'completed', generatedFiles: [{ path: 'App.jsx' }] }), 'completed')
-  assert.equal(getWorkspaceGenerationState({ generationStatus: 'failed', generatedFiles: [{ path: 'App.jsx' }] }), 'preserved')
+  assert.equal(getWorkspaceGenerationState({ generationStatus: 'completed', generatedFiles: [{ path: 'App.jsx', content: 'saved' }] }), 'completed')
+  assert.equal(getWorkspaceGenerationState({ generationStatus: 'failed', generatedFiles: [{ path: 'App.jsx', content: 'saved' }] }), 'preserved')
   assert.equal(getWorkspaceGenerationState({ generationStatus: 'completed', generatedFiles: [] }), 'setup')
   assert.equal(getWorkspaceGenerationState({ generationStatus: 'failed' }), 'failed')
   assert.equal(getWorkspaceGenerationState({ generationStatus: 'draft' }), 'setup')

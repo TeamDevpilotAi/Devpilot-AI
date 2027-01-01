@@ -1,3 +1,7 @@
+import { getProjectPreviewFiles as getWorkspacePreviewFiles, getProjectSourceFiles as getWorkspaceSourceFiles } from '../../services/previewProjectState.js'
+
+export { getWorkspacePreviewFiles, getWorkspaceSourceFiles }
+
 export const WORKSPACE_PROJECT_ID_KEY = 'devpilot-current-project-id'
 
 export function resolveWorkspaceProjectId(searchParams, storage) {
@@ -7,17 +11,6 @@ export function resolveWorkspaceProjectId(searchParams, storage) {
 
 export function getConversationMessages(response) {
   return Array.isArray(response?.messages) ? response.messages : []
-}
-
-export function getWorkspaceSourceFiles(files) {
-  if (!Array.isArray(files)) return []
-  return files.filter((file) => typeof file?.path === 'string' && file.path.trim() && typeof file?.content === 'string')
-}
-
-export function getWorkspacePreviewFiles(project) {
-  const draftFiles = getWorkspaceSourceFiles(project?.previewDraftFiles)
-  if (draftFiles.length) return draftFiles
-  return getWorkspaceSourceFiles(project?.generatedFiles)
 }
 
 export function resolveWorkspaceSourceFile(files, selectedPath = '') {

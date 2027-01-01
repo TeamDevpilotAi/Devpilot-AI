@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from 'motion/react'
 import { useNavigate } from 'react-router-dom'
 import { deleteProject as deleteProjectRequest, getRecentProjects, updateProject as updateProjectRequest } from '../../../services/projectService'
 import { restoreProjectSession } from '../../../utils/projectResume'
+import { getProjectStatusLabel } from '../../../services/previewProjectState'
 import { downloadProjectZip } from '../../../utils/projectZipExport'
 import ProjectCard from './ProjectCard'
 import { projectGridStyles } from './ProjectGrid.styles'
@@ -18,7 +19,7 @@ function normalizeProject(p) {
     description: p.description || p.prompt || '',
     thumbnail: p.thumbnail || p.previewImage || p.previewUrl || p.screenshot || '',
     updatedAt: p.updatedAt || p.lastUpdated || p.createdAt,
-    status: p.status || p.generationStatus || '',
+    status: p.generationStatus ? getProjectStatusLabel(p) : p.status || '',
     href: p.href || p.url || p.editUrl || '',
   }
 }

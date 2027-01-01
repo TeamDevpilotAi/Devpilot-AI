@@ -6,6 +6,7 @@ const User = require("../models/User");
 const { getWebsiteGenerationUsage } = require("./subscriptionController");
 const Asset = require("../models/Asset");
 const { normalizeAssetSelections } = require("../services/projectAssetSelections");
+const { canEditProjectPreview, getProjectPreviewFileField } = require("../services/projectPreviewState");
 const { getGenerationFailureResponse } = require("../services/generationFailureResponse");
 const { buildGenerationDiagnostic } = require("../services/generationDiagnostics");
 const {
@@ -542,7 +543,8 @@ const updateEditor = async (req, res) => {
     if (!isValidProjectId(req.params.id)) return res.status(400).json({ success: false, message: "Invalid project ID." });
     const project = await Project.findOne({ _id: req.params.id, user: req.userId });
     if (!project) return res.status(404).json({ success: false, message: "Project not found." });
-    if (project.generationStatus !== "completed") return res.status(409).json({ success: false, message: "Only completed projects can be edited." });
+    if (!canEditProjectPreview(project)) return res.status(409).json({ success: false, message: "Editing requires saved frontend files and no active generation." });
+    const previewFileField = getProjectPreviewFileField(project);
     const body = req.body || {};
     if (Object.keys(body).some((key) => !["editorDesign", "generatedFiles", "generatedFileUpdates"].includes(key))) {
       return res.status(400).json({ success: false, message: "Unsupported editor update." });
@@ -620,13 +622,29 @@ const updateEditor = async (req, res) => {
       });
       if (paths.size !== files.length) return res.status(400).json({ success: false, message: "Duplicate file paths are not allowed." });
       if (hasCompleteSourceChanges) {
-        project.generatedFiles = files;
+        project[previewFileField] = files;
       } else {
-        const mergedFiles = new Map((project.generatedFiles || []).map((file) => [file.path, file]));
+        const mergedFiles = new Map((project[previewFileField] || []).map((file) => [file.path, file]));
         files.forEach((file) => mergedFiles.set(file.path, file));
         if (mergedFiles.size > 300) return res.status(400).json({ success: false, message: "Too many generated files." });
-        project.generatedFiles = [...mergedFiles.values()];
+        project[previewFileField] = [...mergedFiles.values()];
       }
+    }
+    if (project.generationStatus !== "completed" || previewFileField === "previewDraftFiles") {
+      const changes = {};
+      if (hasVisualChanges) changes.editorDesign = project.editorDesign;
+      if (hasSourceChanges) {
+        changes[previewFileField] = project[previewFileField];
+        if (previewFileField === "previewDraftFiles") changes.previewDraftUpdatedAt = new Date();
+      }
+      if (!Object.keys(changes).length) return res.json({ success: true, project });
+      const persisted = await Project.findOneAndUpdate(
+        { _id: project._id, user: req.userId, generationStatus: project.generationStatus, updatedAt: project.updatedAt },
+        { $set: changes },
+        { new: true, runValidators: true },
+      );
+      if (!persisted) return res.status(409).json({ success: false, message: "The project changed while saving. Refresh and try again." });
+      return res.json({ success: true, project: persisted });
     }
     await project.save();
     return res.json({ success: true, project });
@@ -650,10 +668,11 @@ const moveLayoutElement = async (req, res) => {
     if (!canUseVisualEditor(user?.userType)) return res.status(403).json({ success: false, message: "Visual editing is available to designers and technical users only." });
     const project = await Project.findOne({ _id: req.params.id, user: req.userId });
     if (!project) return res.status(404).json({ success: false, message: "Project not found." });
-    if (project.generationStatus !== "completed") return res.status(409).json({ success: false, message: "Only completed projects can be edited." });
-    const current = validateLayoutIslandsAgainstFiles(project.layoutIslands, project.generatedFiles);
+    if (!canEditProjectPreview(project)) return res.status(409).json({ success: false, message: "Editing requires saved frontend files and no active generation." });
+    const previewFileField = getProjectPreviewFileField(project);
+    const current = validateLayoutIslandsAgainstFiles(project.layoutIslands, project[previewFileField]);
     if (!current.valid || !current.value) return res.status(409).json({ success: false, code: "LAYOUT_IDENTITY_UNAVAILABLE", message: "This project does not have valid stable layout identities." });
-    const transformed = transformLayoutMove({ generatedFiles: project.generatedFiles, layoutIslands: current.value, transaction: body.transaction });
+    const transformed = transformLayoutMove({ generatedFiles: project[previewFileField], layoutIslands: current.value, transaction: body.transaction });
     const design = project.editorDesign && typeof project.editorDesign === "object" && !Array.isArray(project.editorDesign)
       ? JSON.parse(JSON.stringify(project.editorDesign)) : { pages: {} };
     design.pages = design.pages && typeof design.pages === "object" && !Array.isArray(design.pages) ? design.pages : {};
@@ -663,8 +682,8 @@ const moveLayoutElement = async (req, res) => {
     design.pages[pagePath] = page;
     if (JSON.stringify(design).length > 500000) return res.status(400).json({ success: false, message: "Layout history is too large." });
     const persisted = await Project.findOneAndUpdate(
-      { _id: project._id, user: req.userId, generationStatus: "completed", updatedAt: project.updatedAt },
-      { $set: { generatedFiles: transformed.generatedFiles, layoutIslands: transformed.layoutIslands, editorDesign: design } },
+      { _id: project._id, user: req.userId, generationStatus: project.generationStatus, updatedAt: project.updatedAt },
+      { $set: { [previewFileField]: transformed.generatedFiles, layoutIslands: transformed.layoutIslands, editorDesign: design, ...(previewFileField === "previewDraftFiles" ? { previewDraftUpdatedAt: new Date() } : {}) } },
       { new: true, runValidators: true },
     );
     if (!persisted) return res.status(409).json({ success: false, code: "LAYOUT_MOVE_CONFLICT", message: "The project changed while the layout move was being applied. Refresh and try again." });

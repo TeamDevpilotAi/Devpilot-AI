@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { useNavigate } from 'react-router-dom'
-import { deleteProject as deleteProjectRequest, getRecentProjects, updateProject as updateProjectRequest } from '../../../services/projectService'
+import { deleteProject as deleteProjectRequest, exportProject as exportProjectRequest, getRecentProjects, updateProject as updateProjectRequest } from '../../../services/projectService'
 import { restoreProjectSession } from '../../../utils/projectResume'
 import { getProjectStatusLabel } from '../../../services/previewProjectState'
-import { downloadProjectZip } from '../../../utils/projectZipExport'
 import ProjectCard from './ProjectCard'
 import { projectGridStyles } from './ProjectGrid.styles'
 import { dashboardPageStyles } from '../DashboardPage.styles'
@@ -126,9 +125,9 @@ export default function ProjectGrid({ searchQuery = '' }) {
     }
   }
 
-  function handleProjectExport(project) {
+  async function handleProjectExport(project) {
     try {
-      downloadProjectZip(project)
+      await exportProjectRequest(project.id, project.name)
       setExportError('')
     } catch (error) {
       setExportError(error?.message || 'Could not export this project as a ZIP file.')

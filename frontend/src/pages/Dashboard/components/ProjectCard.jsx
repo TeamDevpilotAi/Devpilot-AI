@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { projectCardStyles } from './ProjectCard.styles'
+import { getProjectPreviewFiles } from '../../../services/previewProjectState'
 
 function formatRelative(value) {
   if (!value) return ''
@@ -62,9 +63,8 @@ export default function ProjectCard({ project, index = 0, onOpen, onRename, onEx
     action?.(project)
   }
 
-  const hasGeneratedFiles = Array.isArray(project.generatedFiles)
-    ? project.generatedFiles.length > 0
-    : Boolean(project.generatedFiles && typeof project.generatedFiles === 'object' && Object.keys(project.generatedFiles).length)
+  const hasGeneratedFiles = getProjectPreviewFiles(project).length > 0
+    || Boolean(!Array.isArray(project.generatedFiles) && project.generatedFiles && typeof project.generatedFiles === 'object' && Object.keys(project.generatedFiles).length)
 
   return (
     <article

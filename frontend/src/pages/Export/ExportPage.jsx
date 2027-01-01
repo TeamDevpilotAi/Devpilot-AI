@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { exportProject, getProject } from '../../services/projectService'
-import { getProjectStatusLabel } from '../../services/previewProjectState'
+import { getProjectPreviewFiles, getProjectStatusLabel } from '../../services/previewProjectState'
 
 function unwrap(data) { return data?.project || data?.data?.project || data?.data || null }
 
@@ -26,7 +26,7 @@ export default function ExportPage() {
     return () => { current = false }
   }, [projectId, loadAttempt])
 
-  const files = Array.isArray(project?.generatedFiles) ? project.generatedFiles : []
+  const files = getProjectPreviewFiles(project)
   const counts = {
     frontend: files.filter((file) => /^frontend\//i.test(file?.path || '')).length,
     backend: files.filter((file) => /^backend\//i.test(file?.path || '')).length,
@@ -72,7 +72,7 @@ export default function ExportPage() {
       <div className="mt-5 flex items-center justify-between rounded-xl border border-[#e8eae8] bg-[#fafbfa] px-4 py-3"><div><p className="text-sm font-semibold text-dp-black">ZIP archive</p><p className="mt-0.5 text-xs text-dp-muted">UTF-8 · complete project structure</p></div><span className="rounded-md bg-[#eeedff] px-2 py-1 text-xs font-bold text-[#5749dd]">ZIP</span></div>
       {ready && <ul className="mt-5 grid gap-2 text-sm text-[#454b47] sm:grid-cols-2">{['Generated frontend', 'Backend', 'Configuration files', 'Assets', 'Latest saved editor changes'].map((label) => <li key={label} className="flex items-center gap-2"><span className="font-bold text-emerald-600" aria-hidden="true">✓</span>{label}</li>)}</ul>}
       {!files.length && <p className="mt-5 rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="status">No saved project files are available to export yet.</p>}
-      {files.length > 0 && status !== 'completed' && <p className="mt-5 rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="status">Export will include the latest saved files. Final project checks still need review.</p>}
+      {files.length > 0 && status !== 'completed' && <p className="mt-5 rounded-lg bg-amber-50 p-3 text-sm text-amber-900" role="status">Export will include the latest saved files.</p>}
       {error && <p className="mt-5 rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{error}</p>}
       {downloaded && !error && <p className="mt-5 text-sm font-medium text-emerald-700" role="status">Project exported successfully. You can download it again.</p>}
       <button type="button" onClick={handleExport} disabled={!ready || exporting} className="mt-6 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#171918] px-5 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto">

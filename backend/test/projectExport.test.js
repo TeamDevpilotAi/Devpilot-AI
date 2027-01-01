@@ -107,6 +107,54 @@ async function main() {
       assert.equal(personaExport.code, 200, userType);
       assert.equal(personaExport.headers["Content-Type"], "application/zip", userType);
     }
+    const draftProject = {
+      projectName: "Preserved preview",
+      generationStatus: "failed",
+      generationError: "Final checks need attention.",
+      generatedFiles: [],
+      previewDraftFiles: [
+        { path: "frontend/package.json", content: JSON.stringify({ dependencies: { react: "19.2.8" }, devDependencies: { vite: "8.2.1" } }) },
+        { path: "frontend/index.html", content: '<html><body><div id="root"></div></body></html>' },
+        { path: "frontend/src/main.jsx", content: 'import "./App.jsx";' },
+        { path: "frontend/src/App.jsx", content: "export default function App() { return <h1>Latest draft source</h1> }" },
+        { path: "frontend/public/draft.svg", content: "<svg><title>Saved draft asset</title></svg>" },
+      ],
+      editorDesign: { pages: { "/services": { elements: { "body>div:nth-of-type(1)>h1:nth-of-type(1)": { content: "Saved services heading" } } } } },
+    };
+    const beforeDraftExport = structuredClone(draftProject);
+    Project.findOne = async () => draftProject;
+    const draftExport = await invoke("0123456789abcdef01234567", "owner-a");
+    assert.equal(draftExport.code, 200);
+    const draftArchive = readZip(draftExport.bodyBuffer);
+    assert.equal(draftArchive.get("frontend/src/App.jsx"), draftProject.previewDraftFiles[3].content);
+    assert.equal(draftArchive.get("frontend/public/draft.svg"), draftProject.previewDraftFiles[4].content);
+    assert.match(draftArchive.get("frontend/index.html"), /devpilot-editor-design\.js/);
+    assert.match(draftArchive.get("frontend/public/devpilot-editor-design.json"), /Saved services heading/);
+    assert.match(draftArchive.get("frontend/vite.config.mjs"), /jsx: "automatic"/);
+    assert.deepEqual(draftProject, beforeDraftExport);
+
+    // A draft is an entire preview snapshot; never mix in obsolete completed files.
+    draftProject.generatedFiles = [{ path: "backend/src/obsolete.js", content: "old completed output" }];
+    const preferredDraft = readZip((await invoke("0123456789abcdef01234567", "owner-a")).bodyBuffer);
+    assert.equal(preferredDraft.has("backend/src/obsolete.js"), false);
+    assert.equal(preferredDraft.has("frontend/src/main.jsx"), true);
+
+    for (const invalidFiles of [
+      [...draftProject.previewDraftFiles, { path: "../outside.js", content: "unsafe" }],
+      [...draftProject.previewDraftFiles, { path: "frontend/src/broken.js", content: null }],
+      [...draftProject.previewDraftFiles, draftProject.previewDraftFiles[2]],
+      [...draftProject.previewDraftFiles, { path: "frontend/public/devpilot-editor-design.js", content: "reserved" }],
+    ]) {
+      Project.findOne = async () => ({ ...draftProject, previewDraftFiles: invalidFiles });
+      const invalidDraft = await invoke("0123456789abcdef01234567", "owner-a");
+      assert.equal(invalidDraft.code, 422);
+      assert.equal(invalidDraft.bodyBuffer.length, 0);
+    }
+    Project.findOne = async () => ({ generatedFiles: [], previewDraftFiles: [] });
+    assert.equal((await invoke("0123456789abcdef01234567", "owner-a")).code, 409);
+    Project.findOne = async () => ({ generationStatus: "failed", generatedFiles: [{ path: "frontend/src/saved.js", content: "saved output" }], previewDraftFiles: [] });
+    const savedFallback = readZip((await invoke("0123456789abcdef01234567", "owner-a")).bodyBuffer);
+    assert.equal(savedFallback.get("frontend/src/saved.js"), "saved output");
     const generatedFiles = [{ path: "frontend/package.json", content: JSON.stringify({
       dependencies: { react: "^19.0.0" }, devDependencies: { vite: "^6.0.0" },
     }) }];
@@ -117,7 +165,7 @@ async function main() {
     const existing = readZip((await invoke("0123456789abcdef01234567", "owner-a")).bodyBuffer);
     assert.equal(existing.has("frontend/vite.config.mjs"), false);
     assert.equal(existing.get("frontend/vite.config.ts"), "export default {};");
-    console.log("Project export tests passed: invalid ID, ownership scoping, ZIP structure, latest source and visual editor state.");
+    console.log("Project export tests passed: ownership, draft selection, ZIP contents, saved edits, fallback and invalid-file protections.");
   } finally {
     Project.findOne = originalFindOne;
     Project.findById = originalFindById;

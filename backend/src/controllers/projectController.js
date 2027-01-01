@@ -1643,13 +1643,14 @@ const exportProject = async (req, res) => {
     if (!project) {
       return res.status(404).json({ success: false, message: "Project not found." });
     }
-    if (!Array.isArray(project.generatedFiles) || !project.generatedFiles.length) {
+    const exportFiles = project[getProjectPreviewFileField(project)];
+    if (!Array.isArray(exportFiles) || !exportFiles.length) {
       return res.status(409).json({ success: false, message: "This project has no saved files to export." });
     }
 
     const entries = [];
     const paths = new Set();
-    for (const file of project.generatedFiles) {
+    for (const file of exportFiles) {
       const checked = validateGeneratedPath(file?.path);
       const contentType = typeof file?.content;
       if (!checked.valid || contentType !== "string") {
